@@ -2,7 +2,7 @@ import {chromium} from 'playwright';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 
-export async function openBrowser(){
+export async function openBrowser(extra=[]){
   const {CHROME_PATH,ProgramFiles}=process.env;
   const x86=process.env['ProgramFiles(x86)'];
   const executablePath=[
@@ -14,7 +14,7 @@ export async function openBrowser(){
   const browser=await chromium.launch({executablePath,headless:true,args:[
     '--enable-unsafe-swiftshader','--ignore-gpu-blocklist','--disable-background-timer-throttling',
     '--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows','--disable-features=CalculateNativeWinOcclusion',
-    '--force-color-profile=srgb','--no-first-run','--no-default-browser-check'
+    '--force-color-profile=srgb','--no-first-run','--no-default-browser-check',...extra
   ]});
   return browser;
 }

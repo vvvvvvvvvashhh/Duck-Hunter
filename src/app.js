@@ -8,6 +8,7 @@ import {createSound} from './sound.js';
 import {clamp} from './math.js';
 import {cadence} from './cadence.js';
 import {mouseSights} from './sights.js';
+import {createHandControl} from './hand.js';
 
 const $=id=>document.getElementById(id);
 const text=(id,s)=>{$(id).textContent=s};
@@ -55,6 +56,9 @@ async function boot(){
   world.setFilm(film);
   world.optics.follow=profile||read('director',1)==1;
   const hud=createHUD(gauge,lang),book=createFieldGuide(lang,touchUI);
+  const hand=createHandControl({panel:$('hand'),shoot:handShot,changed:()=>setOptions()});
+  hand.translate(lang.t.hand);
+  let handAiming=false;
   let dirty=true;
   text('loadStatus',lang.t.boot[1]);
   world.resize(width,height,devicePixelRatio||1,quality,scale);
@@ -103,10 +107,10 @@ async function boot(){
     if(keep)hideScope=setTimeout(()=>{if(!zooming)hideSight()},keep);
   }
   function setOptions(){
-    book.options(hunt,world.optics.follow,quality,mute,film,aim);
+    book.options(hunt,world.optics.follow,quality,mute,film,aim,hand.state);
   }
   lang.change=()=>{
-    book.translate();setOptions();dirty=true;
+    book.translate();hand.translate(lang.t.hand);setOptions();dirty=true;
     if(hunt.paused||hunt.mode==='end')book.populate(hunt);
     $('hint').classList.remove('show');
     if(!wrap.dataset.ready)text('loadStatus',lang.t.boot[1]);
@@ -273,7 +277,7 @@ async function boot(){
     else if(!hunt.paused&&hunt.mode==='play')hunt.requestReload();
     refresh();
   }
-  function fire(x,y,touch=false,mouse=mouseAim&&!touch){
+  function fire(x,y,touch=false,mouse=mouseAim&&!touch,assist=touch){
     if(hunt.paused||hunt.mode==='end')return;
     unlock();
     moveScope(x,y,touch?320:0,mouse);
@@ -288,7 +292,7 @@ async function boot(){
       return;
     }
     if(hunt.mode==='play'&&(hunt.reload||hunt.cooldown>0||!hunt.active()))return;
-    const target=world.test(x,y,touch);
+    const target=world.test(x,y,assist);
     if(hunt.mode==='demo'&&!hunt.start(true)){
       if(touch)hideSight();
       return;
@@ -297,6 +301,23 @@ async function boot(){
     if(touch)hideScope=setTimeout(()=>hideSight(),300);
     hunt.fire(target);
     refresh();
+  }
+  function handToggle(){
+    unlock();
+    hand.toggle();
+  }
+  function handShot(x,y){
+    // Leave the results on screen long enough to be read.
+    if(hunt.mode==='end'){if(hunt.time-hunt.finishedAt>1.6)resume();return}
+    fire(x,y,false,false,true);
+  }
+  function followHand(){
+    const at=hand.aim();
+    if(at&&!hunt.paused&&hunt.mode!=='end'){
+      moveScope(at.x,at.y);
+      if(!world.stroke(at.x,at.y))world.comb(at.x,at.y);
+    }else if(handAiming)hideSight();
+    handAiming=!!at;
   }
   function soundToggle(){
     mute=!mute;
@@ -380,6 +401,7 @@ async function boot(){
     else if(code==='KeyU')setQuality(quality===3?ordinary:3);
     else if(code==='KeyL')pickFilm();
     else if(code==='KeyV')pickAim();
+    else if(code==='KeyG'&&!touchUI)handToggle();
     else if(code==='KeyC')cameraToggle();
     else if(code==='KeyW')whistle();
     else if(code==='KeyT')pickWeather();
@@ -402,6 +424,11 @@ async function boot(){
     if(hunt.paused||hunt.mode==='end'||!e.isPrimary)return;
     const touch=e.pointerType==='touch';
     const x=e.clientX/width,y=e.clientY/height;
+    // A resting mouse still reports small moves. Let the hand keep the sight.
+    if(handAiming&&e.pointerType==='mouse'&&e.button===-1){
+      if(e.clientY<height*.142)wake();
+      return;
+    }
     // In a mouse chord, only the first button produces pointerdown.
     // Further button transitions arrive as pointermove, with button!=-1.
     if(!touch&&e.button===0&&(e.buttons&3)===3){
@@ -479,7 +506,7 @@ async function boot(){
   }
   for(const [id,fn] of Object.entries({whistleBtn:whistle,weatherBtn:()=>pickWeather(),audioBtn:soundToggle,sndOption:soundToggle,fullBtn:full,
     wideOption:full,closeMenu:pause,menuBtn:pause,mainAction:resume,replay:()=>{unlock();if(hunt.mode==='demo')hunt.pause(false);else hunt.start();refresh()},
-    filmOption:()=>pickFilm(),aimOption:pickAim,qualityOption:cycle,cameraOption:cameraToggle})){
+    filmOption:()=>pickFilm(),aimOption:pickAim,handOption:handToggle,qualityOption:cycle,cameraOption:cameraToggle})){
     $(id).addEventListener('click',e=>{
       e.stopPropagation();fn();
       if(!hunt.paused&&hunt.mode!=='end')wrap.focus({preventScroll:true});
@@ -512,6 +539,7 @@ async function boot(){
   function frameLoop(now){
     const interval=Math.max(0,(now-lastFrame)*.001);
     lastFrame=now;
+    followHand();
     if(!document.hidden&&(!hunt.paused||previewLeft>0)){
       const dt=clamp(interval,0,.069);
       simulate(dt);
@@ -556,7 +584,7 @@ async function boot(){
         if(seconds>1e-7)simulate(seconds);
       },
       render:()=>{world.tick(0);world.draw();refresh()},
-      fire,hide,cycle,resize,zoom,cues,moveScope,
+      fire,hide,cycle,resize,zoom,cues,moveScope,hand,followHand,
       replay:()=>hunt.start()
     };
   }

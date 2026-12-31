@@ -10,6 +10,8 @@ Three shells, twelve ducks, and one very good dog.
 
 Click or tap to shoot. Press **W** to call your beagle or **P** for settings.
 
+With a webcam, press **G** and make a finger gun: your hand aims and your thumb is the trigger. The camera picture is processed on your computer and never sent anywhere.
+
 The meadow, animals, weather, and sound are generated in code. The game detects 16 languages and runs offline in a WebGL 2 browser.
 
 ### Build · Node.js
@@ -21,8 +23,10 @@ npm run build
 
 Open `dist/index.html`. Run `npm test` for the simulation tests.
 
+Hand control needs a web address and about 19 MB of extra files. `npm run hand` downloads the hand model once, builds `dist/hand/`, and serves the game at `http://localhost:8080`. To host it, upload `dist/hand/` next to `index.html`.
+
 ### [MIT + required attribution](LICENSE)
 
 If you distribute or host the game or a derivative, keep the license and visibly credit `Duck Hunter by N1n3VASthR33H`.
 
-[Three.js · MIT](THREE-LICENSE.txt)
+[Three.js · MIT](THREE-LICENSE.txt) · [MediaPipe · Apache 2.0](MEDIAPIPE-LICENSE.txt), used by hand control
