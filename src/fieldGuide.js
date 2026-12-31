@@ -59,7 +59,7 @@ export function createFieldGuide(lang,touch){
     set('rule',t.rule);
     set('l1',t.stats[0]);set('l2',t.stats[1]);
   }
-  function options(hunt,follow,quality,mute,film,aim){
+  function options(hunt,follow,quality,mute,film,aim,hand){
     const {t}=lang;
     const mode=hunt.weather.mode;
     fronts.forEach((el,i)=>pressed(el,i===mode));
@@ -81,12 +81,15 @@ export function createFieldGuide(lang,touch){
     setting('qualityOption',t.quality,t.levels[quality],'Q');
     setting('cameraOption',t.camera,t.toggle[+follow],'C',t.follow);
     setting('aimOption',t.aim,t.aims[aim],'V');
+    setting('handOption',t.hand.name,hand==='loading'?'…':t.toggle[+(hand==='on')],'G');
     setting('filmOption',t.filter,t.films[film],'L');
     swatches.forEach((btn,i)=>pressed(btn,i===film));
     byId('qualityOption').classList.toggle('ultra',quality===3);
     byId('qualityOption').title+=touch?'':'  ·  U '+t.levels[3];
     pressed(byId('cameraOption'),follow);
     pressed(byId('sndOption'),!mute);
+    pressed(byId('handOption'),hand==='on');
+    byId('handOption').hidden=touch;
     const full=!!document.fullscreenElement,caption=t.view[+full];
     byId('wideOption').lastElementChild.textContent=caption;
     label(byId('wideOption'),caption);

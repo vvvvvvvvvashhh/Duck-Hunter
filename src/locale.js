@@ -1,9 +1,10 @@
 import {withLooks} from './looks.js';
+import {withHand} from './wordsHand.js';
 import {english} from './words.js';
 import {easternWords} from './wordsEast.js';
 import {worldWords} from './wordsWorld.js';
 
-export const lexicon=withLooks({en:english,...easternWords,...worldWords});
+export const lexicon=withHand(withLooks({en:english,...easternWords,...worldWords}));
 const available=k=>Object.hasOwn(lexicon,k);
 
 export function detect(languages){

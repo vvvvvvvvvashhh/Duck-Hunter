@@ -12,14 +12,17 @@
   "homepage": "https://n1n3vasthr33h.itch.io/duck-hunter",
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "node tests/cadence-test.mjs && node tests/return-check.mjs",
+    "hand": "npm run build && node tools/hand.mjs && node tools/serve.mjs",
+    "test": "node tests/cadence-test.mjs && node tests/return-check.mjs && node tests/hand-test.mjs",
     "test:browser": "npm run build && node tests/test.mjs && node tests/aim-check.mjs",
+    "test:hand": "npm run build && node tools/hand.mjs && node tests/hand-browser.mjs",
     "test:locales": "npm run build && node tests/locales.mjs"
   },
   "dependencies": {
     "three": "0.180.0"
   },
   "devDependencies": {
+    "@mediapipe/tasks-vision": "0.10.35",
     "esbuild": "0.25.12",
     "fflate": "0.8.2",
     "playwright": "1.56.1"
