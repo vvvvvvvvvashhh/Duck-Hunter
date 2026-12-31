@@ -1,0 +1,27 @@
+{
+  "name": "duck-hunter",
+  "version": "6.2.0",
+  "description": "Three shells, twelve ducks, and one very good dog.",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vvvvvvvvvashhh/Duck-Hunter.git"
+  },
+  "homepage": "https://n1n3vasthr33h.itch.io/duck-hunter",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node tests/cadence-test.mjs && node tests/return-check.mjs",
+    "test:browser": "npm run build && node tests/test.mjs && node tests/aim-check.mjs",
+    "test:locales": "npm run build && node tests/locales.mjs"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "fflate": "0.8.2",
+    "playwright": "1.56.1"
+  }
+}
