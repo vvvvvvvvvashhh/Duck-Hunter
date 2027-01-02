@@ -62,7 +62,7 @@ export function boltTexture(){
     }
     profiles.push({
       offset:weighted/Math.max(1,total),end:end-.5,base:side===2?.078:0,
-      width:[.229,.261,.499,.178][side],height:[.289,.267,.273,.228][side],
+      width:[.167,.23,.499,.178][side],height:[.201,.232,.273,.199][side],
       channel:new T.Vector4(0,0,0,0).setComponent(side,1)
     });
   }

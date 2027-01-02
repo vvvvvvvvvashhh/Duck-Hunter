@@ -20,7 +20,10 @@ export function upland(x,d){
   if(d<=5.05)return nearSoil(x,d);
   const meadow=.195+.039*sin(1.14*x+.57*d)*cos(.37*x-.82*d)
     +.025*cos(2.4*x-.71*d)+.016*sin(3.27*x+2.94*d);
-  const edge=.342*bell(x+.42*d,-.18,4.56)*bell(d,19,6.2)
+  const lip=.122*bell(x+.55*d,1.46,.87)*bell(d,8.1,2.67)
+    +.253*bell(x-.35*d,-.968,1.01)*bell(d,8.37,2.5)
+    -.162*bell(x+.196*d,1.2,1.419)*bell(d,9.46,3.13);
+  const edge=lip+.342*bell(x+.42*d,-.18,4.56)*bell(d,19,6.2)
     +.213*bell(x-.37*d,-.28,3.49)*bell(d,16.51,6.25)
     +.532*bell(x-.137*d,-1.44,3.42)*bell(d-.72*x,19.29,4.61)
     +.173*bell(x+.114*d,.63,4.15)*bell(d-.42*x,16.44,3.1)

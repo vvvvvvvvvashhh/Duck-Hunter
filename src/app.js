@@ -7,12 +7,16 @@ import {createHUD} from './hud.js';
 import {createSound} from './sound.js';
 import {clamp} from './math.js';
 import {cadence} from './cadence.js';
+import {hdrPanel} from './hdr-panel.js';
 import {mouseSights} from './sights.js';
 
 const $=id=>document.getElementById(id);
 const text=(id,s)=>{$(id).textContent=s};
 
 const params=new URLSearchParams(location.search);
+const pairs=params.has('pairs');
+const trios=params.has('trios');
+const bestKey=trios?'best-trios':pairs?'best-pairs':'best';
 const fixed=params.has('lab');
 const profile=params.has('profile')||fixed;
 const touchUI=matchMedia('(pointer:coarse)').matches;
@@ -47,14 +51,15 @@ async function boot(){
   let hideButtons,hideScope,flashTimer,reshape;
   const sound=createSound();
   sound.mute(mute);
-  const hunt=new Hunt({best:Math.max(0,parseInt(read('best',0))||0),emit:handle,
-    seed:profile?3719:Math.floor(Math.random()*2**31)});
+  const hunt=new Hunt({pairs,trios,best:Math.max(0,parseInt(read(bestKey,0))||0),emit:handle,
+    seed:profile||params.has('matched')?3719:Math.floor(Math.random()*2**31)});
   if(params.has('weather'))hunt.setWeather(Number(params.get('weather')),true);
   if(!mute&&!params.has('silent'))sound.prepareDevice?.();
   const world=createWorld(stage,hunt);
   world.setFilm(film);
   world.optics.follow=profile||read('director',1)==1;
   const hud=createHUD(gauge,lang),book=createFieldGuide(lang,touchUI);
+  const display=hdrPanel(world,lang,read,save,resize);
   let dirty=true;
   text('loadStatus',lang.t.boot[1]);
   world.resize(width,height,devicePixelRatio||1,quality,scale);
@@ -65,9 +70,9 @@ async function boot(){
   function unlock(){
     if(!mute&&!params.has('silent')){sound.unlock();gesture=true}
   }
-  function effect(name,pan=0,gain=1){
-    if(fixed)cues.push({time:hunt.t,name,pan,gain});
-    if(gesture&&!mute)sound.play(name,pan,gain);
+  function effect(name,pan=0,gain=1,rate=1){
+    if(fixed)cues.push({time:hunt.t,name,pan,gain,rate});
+    if(gesture&&!mute)sound.play(name,pan,gain,rate);
   }
   function inform(str,life=1900){
     clearTimeout(flashTimer);
@@ -106,11 +111,12 @@ async function boot(){
     book.options(hunt,world.optics.follow,quality,mute,film,aim);
   }
   lang.change=()=>{
-    book.translate();setOptions();dirty=true;
+    book.translate();display.translate();setOptions();dirty=true;
     if(hunt.paused||hunt.mode==='end')book.populate(hunt);
     $('hint').classList.remove('show');
     if(!wrap.dataset.ready)text('loadStatus',lang.t.boot[1]);
   };
+  function closeCalibration(){display.show(false)}
   function menu(){
     const display=hunt.mode==='end'||hunt.paused;
     const closing=!display&&!$('menu').hidden;
@@ -121,6 +127,7 @@ async function boot(){
     if(display)hud.inspect(-1);
     dirty=true;
     if(!display){
+      closeCalibration();
       previewLeft=0;
       if(closing&&!hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
         gauge.animate([{transform:'translateY(24%)',opacity:.15},{transform:'none',opacity:1}],
@@ -166,7 +173,7 @@ async function boot(){
         ping.style.transform=scopePosition();
         ping.hidden=false;
 
-        if(!profile)save('best',hunt.best);
+        if(!profile)save(bestKey,hunt.best);
         break;
       }
       case 'miss':{
@@ -188,16 +195,20 @@ async function boot(){
         effect(type,value.pan,value.power);break;
       case 'grassBrush':effect('grass',value.pan,value.gain);break;
       case 'covey':effect(type,value.pan);break;
+      case 'empty':slowMotion(false);zoom(false);break;
+      case 'replyBreath':effect(value.shake?'rustle':value.bow?'pant':'sniff',value.pan,value.shake?.71:.84);break;
+      case 'woof':effect('bark',value.pan,2.486,1.044);break;
+      case 'deliver':effect('rustle',.22,.652);break;
       case 'happy':effect('bark',value.x,1.49);break;
       case 'sniff':effect(value.joy>.28?'pant':'sniff',value.x,.67);break;
       case 'snort':effect('sniff',value.pan,value.power);break;
       case 'open': case 'close': case 'shell':
         dirty=true;
-        effect(type,.045,.91);
+        effect(type,.045,hunt.emptyAt>=0?.27:.91);
         break;
       case 'end':
         slowMotion(false);
-        if(!profile)save('best',hunt.best);
+        if(!profile)save(bestKey,hunt.best);
         menu();break;
     }
   }
@@ -238,6 +249,7 @@ async function boot(){
     mouseCursor=sight(aim,height);
     if(mouseAim&&cursorStyle&&cursorStyle!=='grab')setCursor(mouseCursor);
     fitGauge();
+    display.place();
     world.resize(width,height,devicePixelRatio||1,quality,scale);
     if(!reticle.hidden)moveScope(cursorX,cursorY);
     world.tick(0);world.draw();refresh();
@@ -249,7 +261,7 @@ async function boot(){
     world.focus(value,cursorX,cursorY);
   }
   function slowMotion(value){
-    if(value&&(hunt.paused||hunt.mode==='end'))return;
+    if(value&&(hunt.paused||hunt.mode==='end'||hunt.emptyAt>=0))return;
     slow=value;
     $('slowBtn').setAttribute('aria-pressed',String(value));
     wrap.classList.toggle('slow',value);
@@ -368,7 +380,7 @@ async function boot(){
     else {if(!touchUI)moveScope(cursorX,cursorY,0,mouseAim);refresh()}
   }
   function onKey(e){
-    if(e.ctrlKey||e.metaKey||e.altKey||book.keydown(e))return;
+    if(e.ctrlKey||e.metaKey||e.altKey||display.keydown(e)||book.keydown(e))return;
     const code=e.code;
     if(e.repeat&&!code.startsWith('Arrow'))return;
     if(['Enter','Space'].includes(code)&&e.target===gauge){e.preventDefault();reload();wrap.focus({preventScroll:true});return}
@@ -545,8 +557,9 @@ async function boot(){
       gl.deleteSync(ready);
     }
   }
+  await display.start();
   if(profile){
-    window.__reed={
+    window.__reed={display,
       hunt,world,stats,hud,lang,pickFilm,pickAim,pickWeather,whistle,sweep,slowMotion,
       snapshot:()=>({rate,ms:stats.ms.slice(-90),mode:hunt.mode,paused:hunt.paused,time:hunt.time,t:hunt.t,
         dog:hunt.dog,weather:hunt.weather,birds:world.marks(),ammo:hunt.ammo,reload:hunt.reload,hits:hunt.hitCount,score:hunt.score,shots:hunt.shots,
@@ -567,6 +580,7 @@ async function boot(){
   wrap.focus({preventScroll:true});
   lastFrame=performance.now();
   stats.start=lastFrame;
+  if(pairs||trios){hunt.start();refresh()}
   wrap.dataset.ready='true';
   if(!fixed)requestAnimationFrame(frameLoop);
   if(!profile)setTimeout(()=>{

@@ -1,6 +1,6 @@
 {
   "name": "duck-hunter",
-  "version": "6.2.0",
+  "version": "6.3.0",
   "description": "Three shells, twelve ducks, and one very good dog.",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
@@ -12,7 +12,10 @@
   "homepage": "https://n1n3vasthr33h.itch.io/duck-hunter",
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "node tests/cadence-test.mjs && node tests/return-check.mjs",
+    "build:ab": "node tools/build.mjs --ab",
+    "compare": "npm run build:ab && node tests/frames.mjs A && node tests/frames.mjs B && node tools/compare.mjs",
+    "test:compare": "node tests/compare-check.mjs && node tests/formation.mjs dist/Duck-Hunter-A.html && node tests/formation.mjs dist/Duck-Hunter-B.html",
+    "test": "node tests/cadence-test.mjs && node tests/return-check.mjs && node tests/flyway-check.mjs && node tests/trio-check.mjs && node tests/empty-check.mjs && node tests/settle-check.mjs && node tests/rest-contact.mjs",
     "test:browser": "npm run build && node tests/test.mjs && node tests/aim-check.mjs",
     "test:locales": "npm run build && node tests/locales.mjs"
   },

@@ -11,7 +11,7 @@ export function weatherUniforms(){
     wxFront:{value:new T.Vector4(0,0,-.068,2)}
   };
 }
-const ranges=[.068,.068,.179,.214,.103,.252,.148,.196];
+const ranges=[.137,.273,.195,.226,.113,.261,.217,.19];
 export function weatherValues(u,w,t=0){
   u.wxAir.value.set(w?.overcast??0,w?.rain??0,w?.wet??0,w?.squall??0);
   u.wxLight.value.set(w?.sunbreak??0,w?.rainbow??0,w?.gold??0,w?.sun??1);

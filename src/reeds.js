@@ -1,9 +1,12 @@
+import {coatOcclusion} from './hound-shadow.js';
+import {cloudFieldGLSL,cloudUniforms} from './cloudLight.js';
+import {gustBand} from './gust-band.js';
+import {cinema} from './edition.js';
 import {createReedView} from './reedsVisibility.js';
 import {createDew} from './reedsDew.js';
 import {createReedWake} from './reedsWake.js';
 import {willowherb} from './reedsHerb.js';
 import {bankside,courses,plantsAt,fansByCourse} from './reedsBank.js';
-import {midribs,contactShader} from './reedsContact.js';
 import {bankPigment} from './reedsSoil.js';
 import * as THREE from 'three';
 
@@ -140,6 +143,7 @@ function tissue() {
 
 function bankRow(index, spec, fieldRandom) {
   const [depth,spacing,height,width,leafCount,age,arch,type] = spec;
+  const sod=type===4;
   const flattened=type===1, dryFringe=type===2, front=depth<4.1 && !flattened;
   const far=depth>4.64;
   const rng = randomStream(0x34fea08+index*64265);
@@ -147,7 +151,17 @@ function bankRow(index, spec, fieldRandom) {
   const visible=[];
   const range = depth*tanY*2.35+.798;
   const clusters=[];
-  for(let x=-range+fieldRandom()*spacing; x<range; x+=spacing*(.73+.54*fieldRandom())) {
+  if(sod){
+    const limit=depth<3.6?.935:1.12;
+    for(let z=-depth-.303;z< -depth+.31;z+=spacing){
+      for(let x=-limit;x<limit;x+=spacing){
+        const px=x+spacing*random(-.47,.47),pz=z+spacing*random(-.49,.49);
+        const edge=smooth((Math.abs(px)-.48)/.61);
+        if(rng()>.92-.68*edge)continue;
+        clusters.push([px,pz,Math.abs(px)/(-pz*tanY)]);
+      }
+    }
+  }else for(let x=-range+fieldRandom()*spacing; x<range; x+=spacing*(.73+.54*fieldRandom())) {
     const xx = x+(fieldRandom()-.5)*spacing*.55;
     const zz = -depth+(fieldRandom()-.5)*.303
       +.08*Math.sin(2.51*xx-depth)+.04*Math.sin(5.1*xx+1.86*depth);
@@ -172,7 +186,7 @@ function bankRow(index, spec, fieldRandom) {
     const pool=.57*Math.cos(4.1*x-2.91*z)+.29*Math.sin(8.6*x+4.7*z)+.14*Math.sin(17.37*x+9.17*z);
     const scatter=(Math.sin(x*327.1+z*831.7)+1)*.5;
     const bed=plantsAt(x,z,index,scatter);
-    if(!rim&&bed.sparse)continue;
+    if(!sod&&!rim&&bed.sparse)continue;
     // Replace some grass rosettes by shoreline herbs. Each has a slim
     // petiole, then a folded blade with a broad base and a long apex.
     const herb=bed.sprout&&(type===3 ? pool*.61+scatter>1.039 : index===0 && scatter>.64);
@@ -180,18 +194,30 @@ function bankRow(index, spec, fieldRandom) {
     const rush=dryFringe || (index===11 && pool<-.22) || (far && scatter+.29*pool<.199);
     const straw=!rim&&(flattened && scatter<.317 || (!herb && !rush && pool<-.58 && scatter<.32));
     const scale=herb ? (type===3 ? 1.097:1.286) : rush ? (far ? 1.08:1.134) : straw ? .918:1;
-    const H=rim ? rim[2] : Math.max(.31,height+bed.length)*scale*(1+random(-.094,.071)+.057*patch+.039*pool);
-    const W=rim ? rim[6] : width*random(.83,1.16)*(herb ? 3.11 : rush ? .54 : straw ? .743 : 1.09);
+    // Different growth habits form persistent pockets in the bank. A
+    // tight, springy bunch is surrounded by looser weathered outer leaves.
+    const tuft=.5+.5*Math.sin(x*15.1+z*1.87+1.72*Math.sin(x*5.9+z*6.8));
+    const wheatgrass=!herb&&!rim&&(scatter+.56*patch-.45*pool>.51||tuft<.22);
+    const erect=wheatgrass?.75+.19*tuft:herb?0:.09+.41*tuft;
+    const groupHeight=1+.12*patch+.074*pool+.12*(tuft-.5)+.122*erect;
+    // Older blades have been bent repeatedly along the path. Only new
+    // shoots reach above the short, irregular turf, including the old fans.
+    const cut=sod?0:bed.wornRun*clamp(.94-.102*patch-.07*tuft-.218*scatter**5,.51,1.);
+    // Tall seed heads survive on the verges. New blades come back in
+    // uneven clumps on the worn path, still within the same wake field.
+    const newGrowth=(.13+.082*tuft+.049*pool)*smooth((6.9+z)/2.14);
+    const H=sod?height*(.68+.61*tuft+.28*scatter+.217*pool)*random(.748,1.267):(rim?rim[2]:Math.max(.22,height+bed.length)*scale*groupHeight*random(.893,1.054))*(1.+newGrowth)*(1.-(.665-.103*tuft)*cut);
+    const W=sod?width*random(.69,1.26):(rim?rim[6]:width*random(.8,1.14)*(herb?2.79:rush?.47:wheatgrass?.41:straw?.61:.892))*(1.-.476*cut);
     const tint=clamp(random(.17,.717)+bed.tone+.12*patch-.094*pool);
     const dry=age+bed.worn+random(-.36,.142)-patch*.099-.067*pool+(straw ? .617:0)
       +(rush ? .064:0)+(rim ? (rim[8]??(H<.68 ? .326:-.084)):0);
-    const count=rim ? rim[3]:Math.max(3,Math.round(leafCount*bed.blades+random(-2,2)));
+    const count=sod?4+Math.floor(4*rng()):rim ? rim[3]:Math.max(3,Math.round(leafCount*bed.blades+random(-2,2)));
     const phase=random(0,TAU);
     const fan=rim ? Math.cos(rim[4])*.183 : random(-.103,.134)+bed.lean;
     const spread=random(.72,1.21);
     const leaves=herb ? Math.max(4,Math.round(.63*count)) : sprig ? 3:count;
     const rootDepth=z+(sprig||herb ? .19:0);
-    const laid=rim?.[7]??bed.laid;
+    const laid=sod?clamp(.14+.29*pool+.61*scatter**4+.266*bed.wornRun):Math.max(.71*cut,rim?.[7]??bed.laid*(1-.69*erect));
     const fallen=rim&&H<.39;
     if(sprig){
       const seed=.5+.5*Math.cos(x*53.7+z*2.8);
@@ -211,12 +237,12 @@ function bankRow(index, spec, fieldRandom) {
       const seed=rng();
       const dried = dry+out*.235+(rng()<.08 ? random(.17,.71) : random(-.13,.05));
       const variation = clamp(tint+random(-.2,.24)+.07*out);
-      const length=H*random(.895,1.04)*(1-.2*out*out);
+      const length=H*random(.839,1.09)*(1-.26*out*out);
       const hw=.5*W*random(.68,1.2)*(rng()<.101 ? .47:1);
-      const fold=random(.21,.49)*(herb ? .69:1);
-      const tilt=(fallen ? .537:.032)+out*random(.085,.36)*spread+.08*Math.sin(11*seed);
-      const curve=(arch>1.35 ? arch*random(.52,1.21) : arch*random(.18,1.23))+out*spread*random(.16,1.08);
-      const droop=rng() < .32+arch*.27 ? random(.59,1.96) : random(.03,.52);
+      const fold=random(.29,.608)*(herb?.57:1);
+      const tilt=(sod?.131+.214*tuft:fallen ? .537:.032)+out*random(.085,.36)*spread+.08*Math.sin(11*seed);
+      const curve=(1-.533*erect)*(arch>1.35 ? arch*random(.52,1.21) : arch*random(.18,1.23))+out*spread*random(.13,.916)*(1-.42*erect);
+      const droop=(rng()<.235+arch*.19?random(.69,2.2):random(.02,.45))*(1.-.42*erect);
       const knuckle=random(.59,.87);
       const knee=.418+.185*Math.sin(seed*83+phase);
       const twist0=random(-1.15,1.15), twist1=random(-1.67,1.67), hook=random(-.7,.7);
@@ -230,24 +256,25 @@ function bankRow(index, spec, fieldRandom) {
       // The folded blades that drape over the near lip turn almost a
       // right angle at the knee. Add rings there for the tight close-up.
       const closeBend=depth<4.53 && ridged && !herb && hw>.011 && (laid>.38||curve+droop>1.146);
-      if(closeBend)baseSteps+=5;
+      if(closeBend)baseSteps+=cinema?8:5;
       if(rim&&!far)baseSteps+=3;
       // Narrow blades use the same optical fold but a flat cross-section.
       // Spend those vertices on the curve near the tip instead.
-      const steps=herb ? 21 : ridged ? baseSteps : Math.min(36,2*baseSteps-3);
+      const steps=sod?(snapped?5:4):herb ? 21 : ridged ? baseSteps : Math.min(36,2*baseSteps-3);
       const petiole=.348+.096*seed;
       const kneeAt=rim ? rim[5]+(seed-.5)*.16-.143*out : .243+seed*.265;
       let ax=px,ay=bed.buried,az=pz, lastT=0, lastX=0,lastY=0,lastZ=0;
       let prev=0;
       for (let k=0; k<=steps; k++) {
         const u=k/steps;
-        const s=front && k>0 ? 1-.843*(1-u)**1.26 : 1-(1-u)**1.47;
+        const s=sod?u:front && k>0 ? 1-.843*(1-u)**1.26 : 1-(1-u)**1.47;
         const blade=herb ? clamp((s-petiole)/(1-petiole)):0;
         const upright=herb ? .087+(.29+.341*out)*s+(.52+1.22*out+.34*seed)*smooth((s-petiole+.12)/.564)+.31*droop*s**6 :
           rush ? tilt+(.21+.27*seed)*s+(.41+.84*out)*curve*s*s+.93*droop*s**4 :
           (front ? tilt*(.36+.54*s)+curve*(.213*s**1.7+.91*smooth((s-knee)/(.94-knee))) : tilt+curve*s**1.41) + droop*(.76*s**4.86+.24*smooth((s-knuckle)/(1-knuckle)));
         const bent=.72*tilt+.24*s+(1.22+.503*out)*smooth((s-kneeAt)/.337)+.37*curve*s*s+.48*droop*s**7;
-        const bend=upright+laid*(bent-upright);
+        const stiffness=1-erect*(.59-.45*out);
+        const bend=stiffness*(upright+laid*(bent-upright))+.09*erect*Math.sin(phase+1.7*s);
         const a=phi+hook*s*s*(herb ? .38:1)+.12*Math.sin(s*6+seed*TAU);
         const sa=Math.sin(a), ca=Math.cos(a), sb=Math.sin(bend), cb=Math.cos(bend);
         const vx=sb*ca+fan*(1-s), vy=cb, vz=sb*sa;
@@ -267,8 +294,8 @@ function bankRow(index, spec, fieldRandom) {
         const nx = -ca*cb*ct+sa*st, ny=sb*ct, nz=-sa*cb*ct-ca*st;
         const shoulder=front ? .19+.81*smooth(s*1.74) : .28+.72*smooth(s*4.1);
         const radius=herb ? hw*(.054*(1-blade)+Math.pow(Math.sin(Math.PI*blade),.672)*(1.41-.895*blade)) :
-          hw*shoulder*(1-(snapped ? .86*s:s)**4.05)**.72*(1+.086*Math.sin(17*s+seed*TAU));
-        const ridge=fold*radius*(1.05-.25*s);
+          hw*shoulder*(1-(snapped ? .86*s:s)**(cinema?2.52:4.05))**(cinema?.961:.72)*(1+.086*Math.sin(17*s+seed*TAU));
+        const ridge=fold*radius*(1.05-.25*s)*(cinema&&!herb?.74+.22*seed:1);
         const head=vertices;
         const last=k===steps && !snapped;
         for (let side=last?0:-1; side<=(last?0:1); side+=ridged?1:2) {
@@ -286,7 +313,7 @@ function bankRow(index, spec, fieldRandom) {
           // The sign encodes a broad blade without another GPU attribute.
           habit[j4]=32767*(herb ? -.091-.909*variation:variation);
           habit[j4+1]=Math.min(32767,23500*dried);
-          habit[j4+2]=32767*seed; habit[j4+3]=32767*fold;
+          habit[j4+2]=32767*seed; habit[j4+3]=32767*(sod?.826+.491*bed.buried:fold);
           vertices++;
         }
         if(k>0) {
@@ -318,6 +345,7 @@ function bankRow(index, spec, fieldRandom) {
     }
     visible.push([enters,indices,start/3,vertices,x,rootDepth]);
   }
+  if(vertices>65535||indices>faces.length||vertices>capacity)throw new RangeError('Reed batch '+index+' exceeds its index or vertex allocation');
   const g=new THREE.BufferGeometry();
   const packed=(array,size)=>new THREE.BufferAttribute(array.slice(0,vertices*size),size,array instanceof Int16Array);
   g.setAttribute('position',packed(p,3));
@@ -333,10 +361,6 @@ function bankRow(index, spec, fieldRandom) {
 const common = /* glsl */`
   uniform vec4 uDog;
   uniform vec4 uRoute;
-  uniform vec4 uBird;
-  uniform vec3 uBill; // projected tip and distance ahead of the chest
-  uniform float uHead;
-  uniform vec4 uChest; // lateral axis, shoulder sway and change in height
   uniform sampler2D uHeight;
   uniform sampler2D uLateHeight;
   uniform sampler2D uPaper;
@@ -394,7 +418,22 @@ const bladeAttrs = /* glsl */`
 const bladeVS = /* glsl */`
   ${common}
   ${bladeAttrs}
-  ${contactShader}
+  ${gustBand}
+  uniform vec3 dogJoint[6];
+  uniform vec3 snoutSite;
+  uniform vec4 gameBed;
+  uniform vec4 billSite[2];
+  // Swept contacts in metres. The direction seen by the camera must
+  // have no effect on which stem is bent, including at a side view.
+  vec3 displaceCoat(vec3 p,vec3 start,vec3 end,float radius){
+    vec3 arm=end-start;
+    vec3 d=p-start;
+    d-=arm*clamp(dot(d,arm)/max(.0001,dot(arm,arm)),0.,1.);
+    float len=length(d);
+    float penetration=max(0.,radius+.015-len);
+    vec3 normal=vec3(d.x,min(.012,d.y)-.008,d.z);
+    return normal*penetration*inversesqrt(dot(normal,normal)+.000087);
+  }
   #ifdef RAIN_ANCHOR
     float uTime;
   #else
@@ -507,9 +546,11 @@ const bladeVS = /* glsl */`
                        +.22*sin(.8*root.x+1.1*root.y-1.41*t));
     float curl=sin(root.x*4.1+root.y*3.3-3.1*t);
     float flutter=sin(7.7*t+seed*37.+root.y*3.3);
-    float lean=(.026+.212*packet+.044*curl+.022*flutter*s*s)*uWind;
+    float pressure=gustBand(root,t-.12*seed+.063*broad);
+    float lean=(.014+.124*packet+.034*curl+.016*flutter*s*s)*uWind;
+    lean+=(.108+.094*uWind)*pressure*(.72+.37*s);
     vec2 bend=vec2(lean,.39*lean+.042*uWind*sin(wave+.7))*s*(.878+.224*seed);
-    float torsion=uWind*s*s*(.104*flutter+.081*curl+.36*packet*(seed-.5));
+    float torsion=uWind*s*s*(.066*flutter+.129*pressure+.062*curl+.26*packet*(seed-.5));
     if(uStorm.x>.001){
       // A fast pressure front overtakes the slower base wind from the left.
       // Its phase stays continuous as a squall develops or subsides.
@@ -535,12 +576,8 @@ const bladeVS = /* glsl */`
     vec4 wake=vec4(0.);
     if(uMoving>.5) {
       wake=texture2D(uWake,(mix(root,p.xz,.31*s)+uWakeUV.xy)*uWakeUV.zw);
-      // Keep a low layer of cover in front of the chest even if a hand
-      // sweeps through the track just as the retriever comes to a halt.
-      float inFront=abs(root.x-uDog.x-(uDog.x-cameraPosition.x)*(root.y-uDog.y)/(uDog.y-cameraPosition.z));
-      float protect=max(uDog.z,uRoute.x)*(1.-smoothstep(.185,.464,inFront));
-      wake*=1.-.83*rim*(1.-uBrush*(1.-protect));
-      bend+=wake.xy*s*(.46+.61*s);
+      wake*=1.-.215*rim*(1.-uBrush);
+      bend+=wake.xy*s*(.36+.52*s);
       torsion+=(.236*wake.w+.44*wake.z*(seed-.5))*s*s;
     }
     float impulse=0.;
@@ -570,112 +607,73 @@ const bladeVS = /* glsl */`
     bend*=inversesqrt(max(1.,dot(bend,bend)*1.47));
     p+=rib*(.016*plant.z*torsion);
     vec2 off=p.xz-root;
+    // For low growth the spring pivots at the actual turf, including the
+    // raised lip under the forelegs. Pressed leaves stay above the soil.
+    float baseY=habit.w>.777?(habit.w-.826)/.491:0.;
+    p.y-=baseY;
     p.xz+=p.y*bend;
     p.y-=max(-.069,dot(off+.5*restPoint.y*bend,bend))+p.y*s*(.157*impulse+.485*max(0.,wake.z)+.212*min(0.,wake.z));
     p.y-=p.y*s*s*(.023*uSky.z+(.041+.026*broad)*strike);
+    // Overhanging blades can root outside the footprint. Constrain their
+    // displaced tips to the foreleg and brisket after wind has bent them.
+    p.y+=baseY;
+    if(uRoute.z>.001){
+      vec2 d=p.xz-snoutSite.xz;
+      float cuff=(1.-smoothstep(.14,.365,abs(d.x)))*smoothstep(-.24,-.06,d.y)
+        *(1.-smoothstep(.395,.827,d.y))*uRoute.z*smoothstep(.03,.48,s);
+      float press=max(0.,p.y-max(.14,baseY+.047))*cuff*.86;
+      p.y-=press;
+      p.xz+=press*vec2(.79*clamp((root.x-snoutSite.x)*4.,-1.,1.),.58);
+      wake.z=max(wake.z,cuff*.85);
+    }
+    float nesting=0.;
+    if(gameBed.w>.001){
+      vec2 delta=(p.xz-gameBed.xy)*vec2(1.692,1.513);
+      nesting=gameBed.w*(1.-smoothstep(.31,1.,dot(delta,delta)))*smoothstep(.02,.53,s);
+      float yieldToLoad=nesting*max(0.,p.y-gameBed.z);
+      p.y-=yieldToLoad*.93;
+      p.xz+=yieldToLoad*(delta+.163)*.49;
+    }
     vec2 shaded=p.xz+slope*p.y;
     vec2 rest=restPoint.xz+slope*restPoint.y;
     // Follow the local canopy so wind displaces nearby cast shadows only
     // by the difference between the lower and upper leaves' deflections.
     vec2 shift=(rest-shaded)*.48*(1.-s)-vec2(1.,.41)*lean*.056*(1.-s);
     vSun=vec3(rest+shift,restPoint.y);
-    float dogDepth=uDog.y;
-    float perspective=(uDog.x-cameraPosition.x)/(dogDepth-cameraPosition.z);
-    float base=root.x-uDog.x-perspective*(root.y-dogDepth);
     vec2 rotate=bend*(1.+.69*s);
     float shelter=0.,deflection=.89*wake.z;
     float flex=.48*abs(wake.z)+impulse;
-    float tipOffset=p.x-uDog.x-perspective*(p.z-dogDepth);
-    // Outside both the root and tip opening, wind and the spring field
-    // are the complete movement. Skip the retriever contact calculation.
-    if((uDog.z>0. || uDog.w!=0. || uRoute.y>0. || uBird.z>0.)
-          && (abs(base)<.70 || tipOffset*tipOffset<.244*(1.+perspective*perspective))){
-      float ahead=root.y-dogDepth;
-      float carrying=uRoute.y;
-      // A running dog is a local disturbance. Stems farther toward the lens
-      // still hide him as he disappears into the back of the bank.
-      float nearDog=smoothstep(-.432,.064,ahead)*(1.-smoothstep(.6,1.245,ahead));
-      vec2 right=uChest.xy,forward=vec2(-right.y,right.x);
-      vec2 foot=root-uDog.xy;
-      float flank=dot(foot,right)+.041-uChest.z;
-      float front=dot(foot,forward);
-      float reach=nearDog*(1.-smoothstep(.143+.049*carrying,.409+.087*carrying,abs(flank)));
-      float toward=flank*inversesqrt(.0087+flank*flank);
-      float contact=smoothstep(.025,.79,s)*uDog.z*reach*(1.-.88*rim);
-      float bow=1.-.87*smoothstep(.086,.378,front);
-      float press=contact*(.228-.077*abs(toward)+.047*carrying)*bow;
-      float spread=contact*(.038+.081*bow+.041*carrying);
-      float rebound=uDog.w*reach*s*s*(1.-.78*rim);
-      vec2 displacement=right*(toward*spread+contact*(seed-.5)*.112*s*s)
-                        +forward*press;
-      displacement+=(right*(toward+.54*flutter)+forward*.81)*rebound;
-      p.xz+=displacement;
-      p.y-=s*(.078*press+.046*spread);
-      // Deflect the rear stems around the inclined saddle. In front the
-      // leaves follow the curved bib before they fall away to either side.
-      vec2 delta=p.xz-uDog.xy;
-      vec2 body=vec2(dot(delta,right)-uChest.z,dot(delta,forward));
-      float shoulder=1.-smoothstep(.086,.222,abs(body.x+.087));
-      float under=shoulder*uDog.z*smoothstep(.08,.67,s)
-          *smoothstep(-.53,-.348,body.y)*(1.-smoothstep(-.14,.03,body.y));
-      p.y-=under*max(0.,p.y-.33-.12*uChest.w);
-      p.xz-=forward*(under*.043);
-      float bib=1.-smoothstep(.037,.161,abs(body.x+.031));
-      float push=uDog.z*bib*smoothstep(.13,.58,s)*smoothstep(-.161,.027,body.y);
-      float bendOut=push*max(0.,.092-body.y);
-      p.xz+=forward*bendOut;
-      // An oblique crossing of stems hides the bottom of the coat. Its
-      // outer leaves rise higher than the centre, below the hanging bill.
-      float proximity=1.-smoothstep(.176,.445,abs(base+.036));
-      float fringe=uDog.z*rim*proximity*s*s*smoothstep(.17,.491,ahead);
-      float lap=(.025+.018*carrying+.019*uBird.y)*fringe;
-      p.xz+=right*(lap*(.69-1.31*toward+uRoute.z*.49));
-      p.y+=lap*(.67+.54*seed);
-      float part=0.,lower=0.;
-      vec2 curlOut=vec2(0.);
-      if(ahead>-.65&&ahead<1.9&&s>.0){
-        vec3 folded=drape(seed,s,root,bend/(.053+.947*s),displacement/(.32+.68*s),perspective,base);
-        p.xz+=right*folded.x+forward*folded.z;
-        p.y+=folded.y;
-        lower=-folded.y;
-        part=sat(lower*6.);
-        curlOut=right*folded.x+forward*folded.z;
-        vec3 muzzle=brushMuzzle(p,perspective,s,seed);
-        p+=muzzle;
-        curlOut+=muzzle.xz;
-        if(carrying>.001){
-          vec3 slip=brushBill(p,perspective,seed,root);
-          p+=slip;
-          curlOut+=slip.xz;
-        }
-      }
-      p.y-=.121*uBird.z*max(nearDog,.66*rim)*s*(1.-smoothstep(.10,.37,abs(base)));
-      vec3 coat=vec3(body.x+.049,p.y-.423-uChest.w,body.y+.079)*vec3(1.,.71,.982);
-      shelter=uDog.z*(1.-smoothstep(.135,.344,length(coat)));
-      deflection+=.53*part+.59*contact+.39*shelter;
-      flex+=.74*under+.82*press+lower;
-      rotate+=displacement*1.86+forward*(1.89*bendOut+.69*lower)+curlOut*1.14;
+    if(s>.009&&dot(p-dogJoint[0],p-dogJoint[0])<1.27){
+      vec3 before=p;
+      vec3 d=displaceCoat(p,dogJoint[0],dogJoint[1],.149);
+      p+=d;
+      p+=displaceCoat(p,dogJoint[0],dogJoint[2],.137);
+      p+=displaceCoat(p,dogJoint[2],snoutSite,.081);
+      p+=displaceCoat(p,dogJoint[3],dogJoint[4],.041);
+      p+=displaceCoat(p,dogJoint[4],dogJoint[5],.026);
+      if(billSite[0].w>.01)p+=displaceCoat(p,billSite[0].xyz,dogJoint[2],.076)*billSite[0].w;
+      if(billSite[1].w>.01)p+=displaceCoat(p,billSite[1].xyz,dogJoint[2],.072)*billSite[1].w;
+      vec3 reaction=(p-before)*smoothstep(.031,.42,s);
+      p=before+reaction;
+      float force=length(reaction)*5.;
+      shelter=min(1.,force+.39*wake.z);
+      deflection+=force;
+      flex+=.823*force;
+      rotate+=1.73*reaction.xz;
       vSun.xy+=(p.xz+slope*p.y-shaded)*(.36-.18*sat(flex));
     }
     vSun.z+=(.51-.41*sat(flex))*(p.y-restPoint.y)*(1.-.68*uStorm.y);
     vNormal=rib-across.xyz*torsion+vec3(rib.y*rotate.x,-dot(rib.xz,rotate),rib.y*rotate.y);
     vSide=across.xyz+rib*torsion+vec3(across.y*rotate.x,-dot(across.xz,rotate),across.y*rotate.y);
     vStyle=habit;
+    if(habit.w>.777)vStyle.w=.417;
     if(node>0.)vStyle.w=.27;
     vStyle.y*=1.39434;
     vLeaf=vec4(plant.zw,deflection,sat(across.w-.28*wake.z));
     float crushed=smoothstep(.094,.872,wake.z);
-    vCanopy.x=(1.-.52*shelter)*(1.-.35*crushed);
-    vCanopy.w=1.;
-    if(uDog.z>.001){
-      // Keep the shadow attached as the light crosses behind the bank.
-      // The broad penumbra is well resolved by the blade vertices.
-      vec3 ray=p-vec3(uDog.x+uChest.z,uHead+.057,dogDepth+.092);
-      float along=dot(ray,L);
-      float cover=(1.-smoothstep(-.067,.078,along))
-                 *(1.-smoothstep(.106,.225-.072*min(0.,along),length(ray-L*along)));
-      vCanopy.w-=.921*uDog.z*cover;
-    }
+    vCanopy.x=(1.-.52*nesting)*(1.-.52*shelter)*(1.-.35*crushed);
+    vCanopy.w=habit.w>.777?0.:1.;
+
     vCanopy.y=(sat(-2.31*wake.z+.43*abs(wake.w))+.126*crushed)*s;
     // Petioles stay below the blade. Store the position of its base for
     // the venation, shared across both sides of the centre fold.
@@ -703,6 +701,8 @@ const bladeVS = /* glsl */`
   }
 `;
 const bladeFS = /* glsl */`
+  ${coatOcclusion}
+  ${cinema?cloudFieldGLSL:''}
   ${common}
   ${bladeAttrs}
   ${visibility}
@@ -725,6 +725,7 @@ const bladeFS = /* glsl */`
     float striation=.25+.84*seed+.61*fibre+.42*(cell.b-.5);
     float foldWidth=min(1.55,footprint);
     float hinge=2.*smoothstep(-.607*foldWidth,.607*foldWidth,x)-1.;
+    ${cinema?'hinge=mix(hinge,x*(1.37-.37*a),.53);':''}
     float roll=hinge*(vStyle.w*(1.31-.631*a)+.365*a*a*a-.068*secondary)
       -.495*strand-.338*fibre+.087*(cell.b-.5);
     float herb=step(.021,vCanopy.z),vein=0.;
@@ -737,11 +738,18 @@ const bladeFS = /* glsl */`
       vein=diffuse*detail*(1.-.78*a*a)*smoothstep(.023,.21,blade);
       roll=.72*roll+hinge*(.079*vein-.124*seam+.02*(ink.g-.5));
     }
+    ${cinema?`
+    // Average the fold over the radius of the rib as well as a pixel.
+    float roundFold=mix(.106,.37,seed)+.25*footprint;
+    roll*=mix(1.,mix(.49,.87,smoothstep(.0,roundFold,a)),1.-herb);
+    roll+=.083*(cell.g-.5)*detail*(.34+.66*a);
+    `:''}
     vec3 N=normalize(vNormal-vSide*roll);
     vec3 V=normalize(cameraPosition-vWorld);
     N*=dot(V,N)<0.?-1.:1.;
     float ndl=dot(N,L);
-    float direct=sunlight(vSun,ndl)*vCanopy.w;
+    float direct=sunlight(vSun,ndl)*shadeByDog(vWorld);
+    ${cinema?'direct*=.163+.837*cloudDirect(vWorld);':''}
     float upper=sat((vWorld.y+.064)*1.16);
     float canopy=sat(.38*s+.84*upper);
     // Dry old sheaths fill the near lip. Across the hollow the younger
@@ -794,6 +802,38 @@ const bladeFS = /* glsl */`
     // Grass seen toward the sun reflects a broader stripe of skylight.
     // Let the waxy ridges catch low slivers of light below the canopy.
     float sunward=smoothstep(-.141,.157,V.x);
+${cinema?`
+    // One continuous light falloff through the sheaths, rather than a
+    // stack of coincident masks at the same height. Cool, diffuse light
+    // penetrates farther than the direct beam through the upper leaves.
+    float gap=smoothstep(.067,.663,relativeHeight+.116*(ink.b-.5)+.055*s);
+    // Overlapping leaves screen the sky and the ground bounce. A thin
+    // exposed tip can still catch direct sunlight between older stems.
+    float hollow=(1.-.89*uSky.y)*(1.-smoothstep(.27,1.03,gap+.069*s));
+    float air=(.105+.782*gap)*(1.-.59*hollow);
+    float reach=(.058+.937*pow(gap,1.61))*(.86+.24*sunward);
+    float sunGate=direct*reach;
+    float pores=sat(.33+.63*seed+.29*strand+.35*(cell.b-.5));
+    float thin=sat(.24+.51*a*a+.35*pores+.17*s-.29*seam);
+    float wrap=smoothstep(-.35,.69,ndl);
+    leaf*=mix(vec3(1.08,1.025,.853),vec3(.947,1.,1.095),pores);
+    vec3 soil=mix(vec3(.036,.021,.012),vec3(.021,.038,.018),gap);
+    vec3 diffuse=sky*(.79+.17*sunward)*air+soil*(.57+.43*(1.-N.y))*(1.-.67*hollow);
+    vec3 reflected=vec3(1.25,1.38,1.39)*(.017+.16*wrap+.89*cosine);
+    vec3 filterLight=mix(vec3(.68,.95,.45),vec3(1.31,1.28,.735),thin);
+    filterLight*=transmitted*(.52+.59*thin)*(1.-.254*dry);
+    vec3 color=leaf*(uSkyTint*diffuse+uSunTint*(reflected+filterLight)*sunGate);
+    color*=mix(.94,1.022,vLeaf.w)*mix(1.,.867,lip);
+    color+=uSunTint*sparkle*vec3(.974,.977,.925)*(.22+.64*detail)*(.27+.68*gap);
+    float brokenRim=smoothstep(.28,.74,.61*cell.g+.52*ink.b+.61*strand);
+    float clearEdge=detail*brokenRim*edge;
+    color+=vec3(.102,.129,.023)*clearEdge*transmitted*direct*(1.-dry)*gap;
+    color*=1.-.11*lip*(1.-gap);
+    color*=1.-.43*hollow*(1.-.64*direct);
+    float glisten=pow(nh,98.)*detail*(.23+.77*pores)*reach;
+    color+=uSunTint*direct*vec3(.107,.096,.089)*glisten;
+    color+=vec3(.013,.022,.031)*uSkyTint*grazing*air*(.29+.71*detail);
+    `:`
     float fieldLight=mix(mix(.474,.723,sunward),mix(.963,1.171,sunward),low);
     vec3 color=leaf*(uSkyTint*sky*mix(.811,1.04,sunward)+uSunTint*sun*direct)*fieldLight;
     color*=mix(vec3(.298,.235,.188),vec3(1.037),exposure)*(.93+.14*vLeaf.w);
@@ -801,11 +841,13 @@ const bladeFS = /* glsl */`
     color+=uSunTint*vec3(.228,.206,.133)*direct*(1.-low)*sheen*pow(nh,47.*sheen);
     color*=mix(vec3(.99,.925,.689),vec3(1.),low);
     color*=mix(vec3(1.),mix(vec3(.522,.44,.358),vec3(.868,.762,.64),low),lip);
+    `}
     // Worn outer sheaths and torn edges transmit warm sunlight in narrow
     // slivers, even where the waxy front of the leaf is in shade.
     vec3 through=mix(vec3(.091,.123,.071),vec3(.257,.153,.035),dry);
     float split=(.48*rimLight+.17*vein+.13*seam)*(.62+.38*detail);
-    color+=uSunTint*through*split*direct*(.34+.86*transmitted)*(.41+.59*exposure);
+    color+=uSunTint*through*split*direct*(.34+.86*transmitted)*(.41+.59*exposure)
+      *${cinema?'(.19+.84*detail)*(.31+.64*gap)':'1.'};
     // A thin film darkens the pigment. Its clear surface reflects both a
     // sharp solar highlight and a broad sliver of the cool sky.
     if(uSky.z>.001){
@@ -822,7 +864,17 @@ const bladeFS = /* glsl */`
       coat+=uSunTint*direct*(.776*sheen*pow(nh,92.*sheen)+.076*glint*(.27+.73*detail));
       coat+=uSkyTint*uSky.y*(.024*glint+.026*edge*skyAngle*detail);
       coat+=uSkyTint*vec3(.049,.068,.089)*runnel*(.59*band+.41*grazing);
-      color+=wet*coat;
+      ${cinema?`
+      // Separate the reflection in the water film from the darker tissue
+      // beneath. Its highlight follows the moving reflected sky direction.
+      float breakup=smoothstep(.28,.71,ink.g+.51*(cell.b-.5));
+      color*=1.-wet*vec3(.17,.13,.097)*(.5+.5*breakup);
+      coat*=.46+.35*breakup+.19*band;
+      coat+=uSkyTint*vec3(.068,.089,.111)*runnel*breakup*band;
+      float lensing=detail*wet*max(0.,pow(nh,79.)-.63);
+      coat+=uSunTint*direct*lensing*(.39+.57*breakup);
+      `:''}
+      color+=wet*coat*(.14+.86*low)*(.34+.66*canopy);
     }
     if(uStorm.y>.001){
       // Thin margins transmit low light even when the waxy upper
@@ -837,12 +889,13 @@ const bladeFS = /* glsl */`
     }
     // A little reflected soil light in the understorey, and cooler
     // skylight scattered through the upper stems at the field edge.
-    color+=(1.-exposure)*leaf*vec3(.069,.045,.024)*uSkyTint;
+    color+=(1.-exposure)*leaf*vec3(.031,.021,.012)*uSkyTint${cinema?'*(1.-.63*hollow)':''};
     color+=herb*leaf*vec3(.045,.063,.049)*(.53+.47*upper)*uSkyTint;
     color=mix(color,vec3(.131,.184,.154)*uSkyTint,(.033+.098*upper)*distant);
+    color+=leaf*uSkyTint*(1.-vCanopy.w)*(.138+.181*s)*(.81+.19*N.y);
     color*=vCanopy.x;
     color+=vCanopy.y*vec3(.112,.139,.069)*(.48*uSkyTint+.52*uSunTint*direct);
-    color+=mix(vec3(.009,.005,.003),vec3(.002,.003,.001),low);
+    color+=mix(vec3(.0028,.0016,.0009),vec3(.0009,.0013,.0006),low);
     gl_FragColor=vec4(color,1.);
     #include <colorspace_fragment>
   }
@@ -858,6 +911,8 @@ const bankVS = /* glsl */`
   }
 `;
 const bankFS = /* glsl */`
+  ${coatOcclusion}
+  ${cloudFieldGLSL}
   ${common}
   ${visibility}
   ${bankPigment}
@@ -876,6 +931,9 @@ const bankFS = /* glsl */`
       float exposed=smoothstep(3.68,4.93,-vWorld.z);
       loam=mix(loam,soil,exposed);
     }
+    float tracks=1.-smoothstep(.19,1.093,abs(vWorld.x+.19+.181*sin(vWorld.z*3.1)));
+    loam*=mix(vec3(1.),vec3(.379,.435,.339),tracks*(.56+.399*sand.r));
+    loam*=pawShelter(vWorld)*mix(1.,shadeByDog(vWorld),.743*uSky.x*cloudDirect(vWorld));
     gl_FragColor=vec4(loam,1.);
     #include <colorspace_fragment>
   }
@@ -885,11 +943,12 @@ const bankFS = /* glsl */`
 // disturb(). A continuous gesture supplies brush() with the x displacement
 // since its previous sample. rainAnchors keeps secondary spray on the same
 // moving leaves without copying the geometry or reading it back from the GPU.
-export function createReeds() {
+export function createReeds(sky=cloudUniforms(),coat={}) {
   const group=new THREE.Group();
   group.name='Reed bank';
   const shadows=sunHeights(), late=sunHeights(true), rng=randomStream(3219814), wake=createReedWake();
   const uniforms={
+    ...coat,uCloudPrint:sky.uCloudPrint,uCloudReady:sky.uCloudReady,uBeamSlope:sky.uBeamSlope,uPenumbra:sky.uPenumbra,
     L:{value:new THREE.Vector3(-.73,.74,-.31).normalize()},
     uSky:{value:new THREE.Vector4(1,0,0,0)},uStorm:{value:new THREE.Vector4(0,0,0,0)},
     uTime:{value:0},uWind:{value:.55},uDog:{value:new THREE.Vector4(0,-4.05,0,0)},
@@ -897,8 +956,7 @@ export function createReeds() {
     uHeight:{value:shadows.texture},uLateHeight:{value:late.texture},uPaper:{value:tissue()},
     uShed:{value:wake.release},uLastShed:{value:-10},
     uMoving:{value:0},uBrush:{value:0},uWake:{value:wake.texture},uWakeUV:{value:wake.uv},
-    uRoute:{value:new THREE.Vector4(0,0,0,.136)},uHead:{value:.58},uBird:{value:new THREE.Vector4(1,0,0,0)},
-    uChest:{value:new THREE.Vector4(1,0,0,0)},uBill:{value:new THREE.Vector3(.204,.388,.281)},
+    gameBed:{value:new THREE.Vector4()},uRoute:{value:new THREE.Vector4()},snoutSite:{value:new THREE.Vector3()},billSite:{value:[new THREE.Vector4(),new THREE.Vector4()]},
     uPulses:{value:0},uHits:{value:Array.from({length:5},()=>new THREE.Vector4())}
   };
   const leaves = new THREE.ShaderMaterial({
@@ -915,16 +973,15 @@ export function createReeds() {
     shadows.bake(row.g);
     late.bake(row.g);
     const mesh=new THREE.Mesh(row.g,leaves);
-    mesh.renderOrder=1+spec[0];
+    mesh.renderOrder=-10+spec[0];
     mesh.name='Sedge '+(i+1);
     group.add(mesh);
     return row;
   });
-  uniforms.uMidribs={value:midribs(rows)};
   for(const row of rows) shadows.occlusion(row.g);
   const span={frame:-1,min:-Infinity,max:Infinity};
   group.add(createDew(rows,uniforms,bladeVS,common,bladeAttrs,visibility,span));
-  let lastAspect=0, lastTime=-1, spread=0, velocity=0, wideUntil=-1;
+  let lastAspect=0, lastTime=-1, wideUntil=-1;
   let viewEdge=2.35*tanY;
   function brush(x,z,dx,power) {
     if(!wake.brush(x,z,dx,power))return false;
@@ -954,8 +1011,7 @@ export function createReeds() {
     uniforms.uPulses.value=active;
   }
   function update(t,dt,{dogX=0,dogZ=-4.05,rise=0,wind=.55,aspect=2.35,
-                       carry=0,run=0,stride=0,vel=0,side=1,proud=0,turn=0,shoulder=0,
-                       shake=-1,snort,weather,heldBird,eye}={}) {
+                         carry=0,run=0,gait,weather,heldBird,otherBird,bank}={}) {
     uniforms.uTime.value=t;
     uniforms.uWind.value=wind;
     const cloud=clamp(weather?.overcast??0),gold=clamp(weather?.gold??0);
@@ -974,61 +1030,27 @@ export function createReeds() {
       sun*(1-.068*gold+.058*breaks)+.034*cloud*cloud+.291*flash,
       sun*(1-.516*gold+.136*cloud)+.054*cloud*cloud+.422*flash);
     uniforms.uSkyTint.value.set(
-      1+.219*cloud-.101*gold+.253*flash,
-      1+.41*cloud-.128*gold+.372*flash,
-      1+.656*cloud+.023*gold+.593*flash);
-    // The muzzle imposes a hard lower bound on the opening. On release,
-    // the stems trail behind him and then settle as a damped spring.
-    const moving=clamp(run), carrying=clamp(carry);
-    const desired=smooth(rise*1.36)*(1-.28*moving);
-    const muzzle=carrying*smooth((rise-.21)/.55);
-    const opening=.502-.036*muzzle-.204*clamp(1-rise)+.204*Math.max(0,rise-1);
-    const yaw=Math.atan2(-dogX,-dogZ)+turn;
-    const wring=shake>0 && shake<1 ? smooth((shake-.166)/.117)*smooth((.929-shake)/.325)
-        *Math.sin(TAU*(3.86*shake-.37*shake*shake)-2.28) : 0;
-    const sway=moving*Math.sin(stride)+.84*wring+.15*Math.sin(3.31*t+.47*Math.sin(t*1.93));
-    uniforms.uChest.value.set(Math.cos(yaw),-Math.sin(yaw),.023*sway+shoulder,.57*(rise-1));
-    uniforms.uRoute.value.set(moving,muzzle,sway,opening);
-    // The bill sinks twice, first on the last rising stride, then as the
-    // animal dips its muzzle to dislodge a little down. The grass follows
-    // the broader, slower envelope so the tips never snap open in one frame.
-    const tuck=Number.isFinite(snort)
-      ? smooth((snort+.423)/.26)*smooth((.158-snort)/.181)
-      : 1-smooth((proud-.609)/.236);
-    const dip=Math.max(tuck,.72*smooth((vel-.08)*.542)*smooth((1.163-rise)/.191));
-    uniforms.uBird.value.set(side<0 ? -1:1,clamp(proud),
-      smooth((vel-.41)*.281)*carrying*(1-smooth((rise-.606)*2.52)),dip);
-    // The weight of a returning bird swings its bill through a wider arc
-    // than the dog's head. Cast the actual joint through the moving eye,
-    // then let every leaf along that line wrap below it at its own depth.
-    const bill=uniforms.uBill.value,tip=heldBird?.userData?.billTip;
-    if(eye&&heldBird?.visible&&tip&&carrying>.008&&eye.z-tip.z>.25){
-      const k=(dogZ-eye.z)/(tip.z-eye.z);
-      const slope=(dogX-eye.x)/(dogZ-eye.z);
-      const x=(eye.x+(tip.x-eye.x)*k-dogX)/Math.sqrt(1+slope*slope);
-      const ahead=(tip.z-dogZ+slope*(tip.x-dogX))/Math.sqrt(1+slope*slope);
-      bill.set(x*(side<0?-1:1),eye.y+(tip.y-eye.y)*k-.012,ahead);
-    } else {
-      bill.set(.204+.029*clamp(proud)-.029*dip,.388-.085*dip+.033*clamp(proud),.281);
+      1-.127*cloud-.101*gold+.253*flash,
+      1-.034*cloud-.128*gold+.372*flash,
+      1+.124*cloud+.023*gold+.593*flash);
+    const first=heldBird?.visible?heldBird.userData.billTip:null;
+    const next=otherBird?.visible?otherBird.userData.billTip:null;
+    for(let j=0;j<2;j++){
+      const site=uniforms.billSite.value[j],pos=j?next:first;
+      if(pos)site.set(pos.x,pos.y,pos.z,carry);else site.w=0;
     }
-    uniforms.uHead.value=.58+.57*(rise-1);
-    uniforms.uMoving.value=wake.advance(t,dt,dogX,dogZ,moving,stride,vel,carrying,rise,uniforms.uSky.value.z) ? 1 : 0;
+    if(bank)uniforms.gameBed.value.copy(bank);
+    if(gait?.nose)uniforms.snoutSite.value.copy(gait.nose);
+    const active=wake.advance(t,dt,gait,run,carry,uniforms.uSky.value.z,first,next);
+    uniforms.uRoute.value.set(run,carry,gait?.shy||0,0);
+    uniforms.uMoving.value=active?1:0;
     uniforms.uLastShed.value=wake.lastRelease;
     uniforms.uBrush.value=wake.brushed;
-    if(lastTime<0 || t<lastTime || t-lastTime>.16 || !dt) {
-      spread=desired;
-      velocity=0;
-    } else if(t>lastTime) {
-      const h=Math.min(.067,dt), loss=Math.exp(-9*h);
-      const c=Math.cos(17*h), a=Math.sin(17*h)/17, delta=spread-desired;
-      spread=desired+loss*(delta*c+(velocity+9*delta)*a);
-      velocity=loss*(velocity*c-(370*delta+9*velocity)*a);
-    }
     if(t<lastTime){ impacts.length=0; wideUntil=-1; }
     updateImpacts(dt);
     lastTime=t;
-    const rebound=.049*(spread-desired)-.0032*velocity;
-    uniforms.uDog.value.set(dogX,dogZ,clamp(Math.max(desired,spread)),rebound);
+    const front=gait?.withers;
+    uniforms.uDog.value.set(front?.x??dogX,front?.z??dogZ,.42+.58*clamp(rise),0.);
     // Only a contact near the edge can send offscreen reeds into view.
     // Hold that margin until the nearest springs have settled.
     const edge=viewEdge=aspect*tanY;
@@ -1044,6 +1066,6 @@ export function createReeds() {
       view(coverage);
     }
   }
-  const rainAnchors={rows,uniforms,vertexShader:bladeVS};
+  const rainAnchors={rows,uniforms,vertexShader:bladeVS,coat};
   return {group,update,disturb,brush,rainAnchors};
 }

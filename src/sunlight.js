@@ -44,6 +44,38 @@ float inShaft(vec3 position){
 }
 `;
 
+// Light the reflectors themselves. The rough fur, eyes, blade undersides
+// and moving wing tips retain skylight when their direct key is blocked.
+export function bindAnimalLight(root,source){
+  const shared={uCloudPrint:source.uCloudPrint,uBeamSlope:source.uBeamSlope,uCloudReady:source.uCloudReady,uPenumbra:source.uPenumbra};
+  const seen=new Set();
+  root.traverse(mesh=>{
+    const mat=mesh.material;
+    if(!mat||seen.has(mat))return;
+    seen.add(mat);
+    if(mat.name==='Mallard plumage'){
+      Object.assign(mat.uniforms,shared);
+      return;
+    }
+    if(!mat.isMeshStandardMaterial)return;
+    const old=mat.onBeforeCompile, key=mat.customProgramCacheKey();
+    mat.customProgramCacheKey=()=>key+'-direct-sky';
+    mat.onBeforeCompile=function(shader,renderer){
+      old.call(mat,shader,renderer);
+      Object.assign(shader.uniforms,shared);
+      shader.fragmentShader=cloudFieldGLSL+shader.fragmentShader
+        .replace('#include <lights_fragment_end>',`
+          #include <lights_fragment_end>
+          vec3 pField=cameraPosition-transpose(mat3(viewMatrix))*vViewPosition;
+          float incidentSun=.127+.873*cloudDirect(pField);
+          reflectedLight.directDiffuse*=incidentSun;
+          reflectedLight.directSpecular*=incidentSun;
+        `)
+        .replace('float day=houndAir.w*','float day=incidentSun*houndAir.w*');
+    };
+  });
+}
+
 // Two channels for heat shimmer.
 function thicket(){
   const rand=random(863981);
@@ -62,21 +94,24 @@ varying vec2 v;
 uniform vec2 size;
 uniform float fidelity;
 uniform sampler2D negative;
+// Limit the optical gather only. A single extrapolated colour sample
+// must not become a whole aperture of stray light after squaring.
+vec3 radiance(vec2 at){return clamp(texture2D(negative,at).rgb,0.,12.);}
 void main(){
   bool fine=fidelity>2.5;
   vec2 px=vec2(fine?.733:1.01)/size;
-  vec3 a=texture2D(negative,v+px*vec2(-1.,-.41)).rgb;
-  vec3 b=texture2D(negative,v+px*vec2(1.,.41)).rgb;
-  vec3 d=texture2D(negative,v+px*vec2(.41,-1.)).rgb;
-  vec3 e=texture2D(negative,v+px*vec2(-.41,1.)).rgb;
+  vec3 a=radiance(v+px*vec2(-1.,-.41));
+  vec3 b=radiance(v+px*vec2(1.,.41));
+  vec3 d=radiance(v+px*vec2(.41,-1.));
+  vec3 e=radiance(v+px*vec2(-.41,1.));
   // RMS keeps very small points of reflected sunlight in the blur pyramid.
   vec3 power=.25*(a*a+b*b+d*d+e*e);
   if(fine){
-    vec3 center=texture2D(negative,v).rgb;
-    vec3 ne=texture2D(negative,v+px).rgb;
-    vec3 sw=texture2D(negative,v-px).rgb;
-    vec3 se=texture2D(negative,v+px*vec2(1.,-1.)).rgb;
-    vec3 nw=texture2D(negative,v+px*vec2(-1.,1.)).rgb;
+    vec3 center=radiance(v);
+    vec3 ne=radiance(v+px);
+    vec3 sw=radiance(v-px);
+    vec3 se=radiance(v+px*vec2(1.,-1.));
+    vec3 nw=radiance(v+px*vec2(-1.,1.));
     power=.5*power+.25*center*center+.0625*(ne*ne+sw*sw+se*se+nw*nw);
   }
   gl_FragColor=vec4(sqrt(power),1.);

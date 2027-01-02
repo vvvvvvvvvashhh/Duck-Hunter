@@ -1,4 +1,47 @@
-import {clamp,mix,ramp,bell,PI,TAU} from './math.js';
+import {clamp,mix,ramp,bell,PI,TAU,pitch,fovSpan} from './math.js';
+
+import {fly} from './flyway.js';
+
+// The next drake dives through the gap past the olive, climbs through
+// the turn and glides past the hide. Use the tangent of the actual path
+// through space, measured on either side of the shutter, for the body.
+const incoming=Array.from({length:4},()=>new Float64Array(6));
+const cs=Math.cos(pitch),sn=Math.sin(pitch);
+function approach(p,u,a,width){
+  const q=Math.max(0,u);
+  const x=.692+.16*u+.072*(Math.tanh((u+4.19)*2.33)-1)+.034*Math.max(0,q-1.57)**2;
+  const y=.267-.078*Math.tanh(u*3.11)+.114*bell(u,-4.71,.531)-
+    .064*bell(u,-2.83,.722)+.137*bell(u,1.12,.654)+.097*ramp(1.2,2.06,q);
+  const z=4.61*width-.479*Math.tanh(u*1.27)+1.343*ramp(-1.42,-5.19,u)+1.463*ramp(.124,2.47,q);
+  const slope=fovSpan*(.5-y),s=z/(cs-slope*sn);
+  p[0]=x;p[1]=y;p[2]=z;p[3]=(x-.5)*fovSpan*a*s;
+  p[4]=1.12+(sn+slope*cs)*s;p[5]=-z;
+}
+function lead(b,aspect,width){
+  const [l,p,r,f]=incoming,u=b.age;
+  approach(l,u-.127,aspect,width);approach(p,u,aspect,width);
+  approach(r,u+.127,aspect,width);approach(f,u+.427,aspect,width);
+  const dx=r[3]-l[3],dz=r[5]-l[5],span=Math.hypot(dx,dz);
+  const dir=Math.atan2(-dz,dx),yaw=Math.atan2(r[5]-f[5],f[3]-r[3]);
+  const anticipation=clamp(yaw-dir,-.41,.41);
+  const bank=bell(u,.89,.526);
+  const glide=ramp(-3.68,-2.81,u)*(1-ramp(.312,.654,u));
+  // Passing the high point, roll into the descending line. The drake
+  // catches the air with a short stroke before making the deeper ones
+  // that take him out over the field. Preserve an open-wing entry.
+  const catchAir=bell(u,.304,.111);
+  b.glide=clamp(.922*glide*(1-.77*bell(u,-1.231,.361)-.83*catchAir)+.239*bank);
+  const drive=1.-b.glide;
+  b.x=p[0];b.y=p[1]+drive*.0068*Math.sin(b.phase-1.08);b.z=p[2];
+  b.yaw=dir+.29*anticipation;
+  b.pitch=.119+.676*Math.atan2(r[4]-l[4],span)+.031*drive*Math.sin(b.phase-.43);
+  b.roll=clamp(-1.13*anticipation-.193*bell(u,-.152,.616)
+    -.207*bell(u,-4.31,.479)+.171*Math.sin(u*2.31)-.059*bank,-.89,.89);
+  b.turnLead=.46*anticipation;
+  b.press=clamp(Math.abs(b.roll)*.53+.069);
+  b.rudder=-.51*anticipation;
+  b.launch=0;b.dive=bank;
+}
 
 // A climbing pair take different lines through a shared column of air.
 // Body attitude anticipates a change of direction. The hand feathers and
@@ -6,61 +49,10 @@ import {clamp,mix,ramp,bell,PI,TAU} from './math.js';
 export function flightLine(b,aspect,wind,t){
   const wide=clamp((aspect-.8)/1.04);
   const adjust=clamp(Math.sqrt(.8/aspect),.715,1.19);
-  const beat=b.phase;
   if(b.intro){
-    const u=b.age, arrive=ramp(-3.62,-.31,u);
-    const v=Math.min(u,0), q=Math.max(u,0);
-    const bank=bell(u,.925,.414);
-    const dip=bell(u,1.19,.463);
-    b.x=.738+.164*v+.087*q+.094*Math.max(0,q-.92)**1.85+.014*Math.sin(3.05*u)*dip;
-    b.y=.237-.043*v+.034*(1-arrive)*Math.sin(v*1.53)-.065*q+.017*q*q+.109*dip+.012*Math.sin(4.1*u)*bank;
-    b.z=4.45*adjust+.29*Math.sin(.91*u)+1.25*(1-arrive)-.63*bank+.56*ramp(1.06,2.11,q);
-    b.yaw=-.665+.138*Math.sin(1.86*u)-wide*.105-.44*bank+.624*ramp(1.02,2.12,q);
-    b.pitch=.366-.213*Math.sin(1.79*u)-.391*bank+.303*bell(u,1.57,.305);
-    b.roll=-.355+.221*Math.sin(1.95*u)+.668*bank-.413*bell(u,1.48,.3);
-    b.glide=.984*(.08+.92*ramp(-2.96,-1.07,u))*(1-ramp(.22,.449,u))*(1-.76*bell(u,-.72,.19))+
-       .64*ramp(.66,.96,u)*ramp(1.64,1.32,u);
-    b.launch=0;b.dive=bank;
+    lead(b,aspect,adjust);
   }else{
-    const p=clamp(b.age/b.duration);
-    const s=b.seed, pattern=b.pattern;
-    const alpha=TAU*p;
-    const rush=pattern===0||pattern===3||pattern===5;
-    const ascent=b.low?1-(1-clamp(p/(rush?.426:.526)))**2.81:1;
-    const launch=b.low?1-ramp(.018,.218,p):0;
-    const late=ramp(.611,.97,p);
-    const approach=ramp(.054,.389,p);
-    const sweep=Math.pow(Math.sin(PI*clamp(p*(pattern===1?1.141:1.052))),1.52);
-    // Vary the apparent speed at the apex of a turn. Horizontal motion
-    // always continues, including the tightest bank near the camera.
-    const kink=pattern===2?.583:pattern===4?.662:pattern===3?.419:.54;
-    const turn=bell(p,kink,.142);
-    const feint=pattern===2||pattern===4;
-    const along=b.low?p*(.686+.314*p):p;
-    const side=mix(b.riseX,1.189,along+.024*Math.sin(2*alpha)*Math.sin(PI*p))
-      -.031*turn+.014*Math.sin(1.43*alpha+s)*Math.sin(PI*p);
-    const pulse=Math.sin(s+alpha*1.42)*(.024+wind*.011);
-    const arch=b.low?mix(.72,b.peak,ascent)+ramp(.527,1,p)*(b.exitY-b.peak):
-        mix(.358,.08+b.exitY*.86,p)-sweep*(pattern===1?.163:.124);
-    const dive=(pattern===2?.156:pattern===4?.216:pattern===5?.114:.055)*bell(p,kink+.047,feint?.145:.193);
-    const gust=wind*.65*Math.sin(4.57*t+.3*s)+.36*Math.sin(2.54*t+s);
-    const near=mix(b.zNear*adjust,3.21,pattern===1?.62:pattern===3?.46:.104);
-    b.glide=ramp(b.glideStart-.049,b.glideStart+.051,p)*
-      ramp(b.glideStart+b.glideSpan+.062,b.glideStart+b.glideSpan-.037,p);
-    b.glide*=1-.89*bell(p,kink+.18,.089);
-    const beatAmp=(1-b.glide)*(1+.69*launch);
-    b.x=b.dir===1?side:1-side;
-    b.y=Math.max(.146,arch+pulse+dive)+.0046*Math.cos(beat-.64)*beatAmp+.008*gust;
-    b.z=mix(b.zFar,near,sweep)+.41*Math.sin(alpha+s)-.234*turn+.017*gust;
-    const angle=.306+.621*approach-.99*late+.124*Math.sin(alpha+s)+.18*launch-.41*ramp(.36,.69,p)+.36*turn;
-    b.yaw=b.dir>0?-angle:angle-PI;
-    const pounce=(pattern===2||pattern===4?.56:.285)*(bell(p,kink+.168,.104)-bell(p,kink-.033,.106));
-    b.pitch=.176+.819*launch+.168*Math.cos(alpha+s*.63)+pounce-
-      .259*(b.exitY>.29?1:0)*late+.043*Math.cos(beat-.23)*beatAmp+.032*gust;
-    const bank=(pattern%2===0?1:-1)*(.675*turn-.47*bell(p,kink+.197,.107));
-    b.roll=b.dir*(b.bank+.288*Math.sin(alpha*1.38+s)+bank+.384*late+.061*Math.sin(beat+1.4)*beatAmp+.062*gust);
-    b.launch=launch;
-    b.dive=clamp(-pounce*1.94,-1,1);
+    fly(b,aspect,wind,t);
   }
   // A bird skirting the crown banks away from the twigs. Roll before
   // crossing the dense leaves, with a little green reflected skylight.
@@ -70,20 +62,20 @@ export function flightLine(b,aspect,wind,t){
   b.crossing=Math.max(branch,thicket);
   if(!b.intro){
     const lean=bell(b.x,treeWidth-.017,.132)*ramp(.692,.352,b.y);
-    b.roll+=b.dir*.411*lean;
+    b.roll+=b.launchDir*.135*lean;
     b.pitch+=.078*lean;
-    b.yaw-=b.dir*.159*lean;
+    b.yaw-=b.launchDir*.039*lean;
   }
   const flee=t-(b.startleAt??-100);
-  b.alarm=ramp(.015,.112,flee)*(1-ramp(.153,.67,flee));
+  b.alarm=b.intro?ramp(.041,.249,flee)*(1-ramp(.293,.812,flee)):b.attitude.surprise;
   if(b.alarm>0){
     const deflect=b.startleDir||1;
     const v=b.alarm;
-    b.x+=deflect*.024*v;
-    b.y-=Math.min(.078,b.y*.31)*v;
-    b.roll+=deflect*.498*v;
-    b.yaw-=.216*v;
-    b.pitch+=v*ramp(.65,.18,flee)*.357;
+    if(b.intro){b.x+=deflect*.024*v;b.y-=Math.min(.078,b.y*.31)*v}
+    const kick=b.intro?deflect*v:b.attitude.response;
+    b.roll+=.273*kick;
+    b.yaw-=.051*kick;
+    b.pitch+=v*.134*ramp(.9,.33,b.pitch);
     b.glide*=1-v;
   }
   const call=t-(b.callAt??-100);

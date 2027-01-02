@@ -1,3 +1,4 @@
+import {cinema} from './edition.js';
 import * as THREE from 'three';
 import {followFace} from './dogFace.js';
 
@@ -84,6 +85,7 @@ const weatherUniforms=`
   uniform vec4 houndAir;
   uniform vec4 houndSky;
   uniform vec3 houndSun;
+  ${cinema?'uniform vec4 houndLoad[4];':''}
 `;
 const sunVector=`
     vec3 sun=normalize(mat3(viewMatrix)*houndSun);
@@ -185,6 +187,19 @@ export function lightFur(shader,mode) {
     float edge=rim*(.24*smoothstep(-.4,.56,incident)+.42*backLight);
     float velvet=.041*daylight*(1.-wet)*smoothstep(.29,.94,glint);
     outgoingLight+=warmth*strength*day*(tuft+edge*(1.-.18*wet)+velvet)*(1.-.71*back);
+    ${cinema?`
+    // A second, softer lobe is elongated along the direction in which the
+    // hairs lie. It breaks up along locks as they take on water.
+    #ifdef USE_MAP
+      vec3 halfDir=normalize(eyeDir+sun);
+      float along=abs(dot(comb,halfDir));
+      float silk=exp(-along*along*mix(13.,33.,wet));
+      float fringe=pow(max(0.,1.-abs(dot(normal,eyeDir))),1.63);
+      float wrapSky=smoothstep(-.33,.54,normal.y)*(.52+.48*smoothstep(-.36,.64,reflect(-eyeDir,normal).y));
+      vec3 skyRim=vec3(.56,.73,1.)*wrapSky*(.031+.058*wet);
+      vec3 warmRim=warmth*day*silk*smoothstep(-.37,.25,incident)*(.12+.14*fibre);
+      outgoingLight+=(skyRim+warmRim)*fringe*(.48+.52*fibre);
+    #endif`:''}
     float under=smoothstep(98.,216.,-vPelt.y)*smoothstep(14.,110.,-vPelt.x);
     outgoingLight*=1.-.31*back-.28*under;
     float reflected=reflect(-eyeDir,normal).y;
@@ -192,7 +207,7 @@ export function lightFur(shader,mode) {
     float water=wet*smoothstep(.013,.16,diffuseColor.r);
     vec3 skyGlow=skyColour*(.006+.032*viewSky)*(.19+coat.g);
     float glitter=max(0.,coat.a-.058)*(.032+.203*viewSky+.54*day*glint);
-    outgoingLight+=water*(skyGlow+glitter*vec3(.891,.924,1.));
+    outgoingLight+=water*(skyGlow+glitter*vec3(.891,.924,1.))*${cinema?'.66':'1.'};
     #ifdef USE_MAP
       // A narrow cool reflection breaks up along the combed wet ridges.
       float lock=smoothstep(.411,.897,coat.g)*(.41+.59*fibre);
@@ -200,7 +215,27 @@ export function lightFur(shader,mode) {
       float ribbon=exp(-pow(abs(reflected-.354)*4.9,2.));
       outgoingLight+=water*skyColour*lock*crest*(.013+.084*ribbon);
     #endif
+    float shower=smoothstep(.23,.937,houndAir.z)*(.35+.65*wet);
+    outgoingLight*=mix(vec3(1.),vec3(.587,.736,.919),shower);
+    outgoingLight+=shower*viewSky*skyColour*(.006+.024*fibre)*smoothstep(-.2,.82,normal.y);
     outgoingLight=mix(skinLight,outgoingLight,coatMask);
+    ${cinema?`
+    if(houndLoad[0].w>0.){
+      // Ambient visibility lost to the two breasts and their hanging
+      // wings. Each proxy subtends a solid angle at this point on the fur.
+      vec3 world=cameraPosition-vViewPosition*mat3(viewMatrix);
+      vec3 ns=normal*mat3(viewMatrix);
+      float remain=1.;
+      for(int i=0;i<4;i++){
+        vec4 form=houndLoad[i];
+        vec3 toWing=form.xyz-world;
+        float d2=max(.00001,dot(toWing,toWing));
+        float incident=smoothstep(-.41,.96,dot(ns,toWing)*inversesqrt(d2));
+        float loss=min(.81,form.w*form.w/d2)*(.34+.66*incident);
+        remain*=1.-loss*(1.-smoothstep(.018,.086,d2));
+      }
+      outgoingLight*=mix(vec3(.21,.167,.148),vec3(1.),remain);
+    }`:''}
     #include <opaque_fragment>
   `);
 }
@@ -239,6 +274,14 @@ export function lightNose(shader) {
     outgoingLight+=lit*dusk*(.26+1.13*slick)*(
       vec3(.089,.051,.023)*horizon+vec3(.32,.297,.27)*skylight);
     outgoingLight+=fieldLight*lit*(.004+.029*slick);
+    ${cinema?`
+    // Broken specular at the edge of the nostril. Slight variation
+    // across the nose leather keeps the wet surface from reading as glass.
+    float pores=clamp(.57*ridge+.93*slick+.17*coarse,.18,1.1);
+    float arc=pow(max(0.,dot(skyRay,normalize(vec3(-.24,.82,.52)))),11.);
+    outgoingLight+=lit*skyColour*pores*(.019+.142*arc)*(.58+.42*wet);
+    outgoingLight+=lit*light*film*(.28+.71*coarse);
+    `:''}
     float band=exp(-pow(abs(skyline-.42)*6.4,2.));
     outgoingLight+=lit*mix(vec3(.036,.018,.009),vec3(.012,.01,.008),ridge)*
       (.37+.48*max(0.,normal.y))*(1.-.47*wet);
@@ -287,6 +330,10 @@ export function createDogWeather(root,anchors,muscles,whiskers) {
   const air=new THREE.Vector4(0,0,0,1),sky=new THREE.Vector4();
   const sun=new THREE.Vector3(-.68,.78,.42).normalize();
   const values={houndAir:{value:air},houndSky:{value:sky},houndSun:{value:sun}};
+  if(cinema){
+    root.userData.load=Array.from({length:4},()=>new THREE.Vector4(0,0,0,0));
+    values.houndLoad={value:root.userData.load};
+  }
   const coat=linkClimate(root,values);
   const droplets=beadedWater(root,anchors,values,muscles,whiskers);
   let shed=0;

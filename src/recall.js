@@ -3,7 +3,7 @@ import {bell,ramp,mix,clamp} from './math.js';
 // Independent behavioural beats leave the active hunting path alone.
 // Compete with neither a return nor another duck's moment of take-off.
 export function recall(h){
-  if(h.paused||h.mode==='end'||h.t-h.whistleAt<1.086)return false;
+  if(h.paused||h.mode==='end'||h.emptyAt>=0||h.t-h.whistleAt<1.086)return false;
   h.whistleAt=h.t;
   h.emit('whistle',{pan:0,power:.78});
   const d=h.dog;
@@ -19,6 +19,7 @@ export const callHeight=v=>1.012+.086*bell(v,.261,.121)+.054*bell(v,.76,.38);
 
 export function dogBeats(h,dt){
   const d=h.dog,t=h.t,w=h.weather;
+  if(h.emptyAt>=0)return;
   const v=t-h.whistleAt;
   const demo=h.mode==='demo',busy=h.retrievals.length>0;
   const call=hearingCall(v);
@@ -69,7 +70,7 @@ export function dogBeats(h,dt){
   // A wet hound shakes once the coat is heavy, and again after the
   // shower. Delay a shake if he is retrieving or if a hand is on his head.
   const skyShow=!w.mode&&w.clock>18.63&&w.clock<21.34;
-  const soaked=!skyShow&&w.gold<.42&&w.wet>.678&&t-h.shakeAt>8.3&&t-h.shookLast>10.86;
+  const soaked=!d.trail&&!skyShow&&w.gold<.42&&w.wet>.678&&t-h.shakeAt>8.3&&t-h.shookLast>10.86;
   const bird=h.birds[0];
   const offStage=bird.state==='out'||bird.state==='fly'&&
     (bird.dir>0?bird.x>1.042:bird.x<-.042);

@@ -1,3 +1,4 @@
+import {cinema} from './edition.js';
 import * as T from 'three';
 import { random, clamp } from './math.js';
 import { createCrown, mistShader } from './downpourCrown.js';
@@ -64,7 +65,7 @@ void exposeDrop(vec3 p, vec3 v, float radius, float seed, float power, float shu
   float defocus = min(coc, rainLens.y * .026);
   float width = sqrt(1.93 + 3.93 * pixelRadius * pixelRadius + 1.52 * defocus * defocus);
   float close = 1. - smoothstep(.31, 1.16, depth);
-  float len = min(.107 * rainLens.y, .5 * shutter * scale * speed) * (1. - .34 * focal - .36 * close);
+  float len = min(.078 * rainLens.y, .5 * shutter * scale * speed) * (1. - .34 * focal - .36 * close);
   float blur = clamp(1.13 * defocus / width, .0, 1.);
   vec2 corner = vec2((gl_VertexID == 1 || gl_VertexID == 2) ? 1. : -1.,
                        gl_VertexID < 2 ? -1. : 1.);
@@ -93,7 +94,7 @@ void exposeDrop(vec3 p, vec3 v, float radius, float seed, float power, float shu
   float warm = clamp(.843 * rainLight.z + .84 * rainLight.y, .0, 1.);
   float jitter = sin(2.23 * p.y + 29.7 * seed + 3.17 * p.z + rainTime * 3.66);
   float caustic = smoothstep(.17, .993, jitter);
-  float glint = sun * (.047 + .842 * caustic * caustic + .158 * spray);
+  float glint = sun * (.024 + .38 * caustic * caustic + .158 * spray);
   float flash = strikeLight(p, depth);
   float elevation = (p.y - 1.12) / depth;
   float sky = smoothstep(-.046, .152, elevation);
@@ -104,7 +105,7 @@ void exposeDrop(vec3 p, vec3 v, float radius, float seed, float power, float shu
   vec3 dark = vec3(.006, .011, .016) +
     vec3(.68, .865, 1.) * (sky * (.011 + .038 * blur) + .027 * haze);
   vec3 light = mix(vec3(.424, .594, .762), vec3(1., .847, .614), warm);
-  float skyFill = sky * warm * (.054 + .124 * rainLight.x);
+  float skyFill = sky * warm * (.036 + .082 * rainLight.x);
   vec3 color = mix(dark, light, back * back * (.81 + .19 * caustic));
   color += skyFill * vec3(.727, .697, .639);
   color += flash * vec3(.284, .389, .544);
@@ -127,6 +128,16 @@ void exposeDrop(vec3 p, vec3 v, float radius, float seed, float power, float shu
   alpha *= 1. - .68 * shadow * (1. - spray);
   float aim = 1. - smoothstep(.089, .488, length(screen));
   alpha *= 1. - aim * (.124 + .36 * blur) * (1. - spray);
+  ${cinema?`
+  // Resolve the near drops against a much slower moving distant curtain.
+  // Low grazing light catches broken glints on the outer surface.
+  float sheet = smoothstep(4.,17.,depth);
+  float rimSun = glint * (.41 + .59 * back) * (1.-sheet);
+  alpha *= .86 + .23 * caustic - .21 * sheet + .24 * spray;
+  color += tint * (.18 * rimSun + .039 * spray * back);
+  sparkle *= .66 + .49 * caustic + .19 * rimSun;
+  water.a *= mix(.91,.581,warm)*mix(1.,.751,sky);
+  `:''}
   water = vec4(color, min(.91, alpha));
 }
 `;
@@ -271,7 +282,7 @@ void main() {
   // Re-use a trajectory after it leaves the frustum. The new drop has
   // its own reflecting facet, independent of both size and shutter time.
   float surface = fract(seed + .618034 * floor(descent));
-  float shutter = (.0094 + .0042 * fract(13.49 * seed) + .0012 * slant) * rainState.y;
+  float shutter = (.0067 + .0032 * fract(13.49 * seed) + .00079 * slant) * rainState.y;
   shutter *= 1. - .19 * rainLight.x - .29 * rainLight.w;
   exposeDrop(vec3(x, y, -depth), vec3(vx, -drop.y, vz), drop.x, surface, gain, shutter, 0.);
 }

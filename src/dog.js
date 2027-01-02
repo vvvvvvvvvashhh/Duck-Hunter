@@ -1,3 +1,5 @@
+import {createHound} from './hound-motion.js';
+import {cinema} from './edition.js';
 import * as THREE from 'three';
 import {coatChannels,flattenHairs,lightFur,lightNose,createDogWeather} from './dogRain.js';
 import {bindBite,cupMandible,gripAngle,articulate,jawImprint} from './dogFace.js';
@@ -379,6 +381,12 @@ function cranium(head,m) {
     const flow=sin(x*.61-y*.14+.66*sin(z*.11));
     return [x*.021+.19*flow,-.89,-.069+.14*flow,5.9+1.43*flow,.39,.39];
   },.39,(x,y,z)=>sat(124,173,z)*gauss((y+99)/12)*sat(3,15,abs(x)),rng(74537));
+  // The short coat grows from the occiput under the pinnae and onto the
+  // nape. Let the tapered ends cross the rotating joint at glancing angles.
+  m.fur(skull,1590,(x,y,z)=>{
+    const lock=sin(x*.213+y*.152+sin(z*.302));
+    return [.005*x+.16*lock,-1,-.33+.13*lock,14.3+3.13*lock,.591,.279];
+  },.28,(x,y,z)=>sat(-44,-87,z)*gauss((y+23+.21*abs(x))/28),rng(194556));
   // Sweep a broken cap of longer russet hairs over the ear attachment.
   // This strip remains on the skull when the leather lifts to a sound.
   m.fur(skull,1040,(x,y,z)=>{
@@ -470,13 +478,24 @@ function makeEye(head,m,side,coat) {
         window.y+=.164*sin(window.x*3.17)*detail;
         float silver=exp(-dot(window,window)/width)*(.759+.24*houndSky.x+.053*houndSky.y)/width;
         float light=smoothstep(-.27,2.93,upper-point.y);
-        col+=mix(cool,vec3(1.,.88,.684),houndSky.x)*silver*(.83-.244*sunSide)*light;
+        col+=mix(cool,vec3(1.,.88,.684),houndSky.x)*silver*(.86-.215*sunSide)*(1.+.82*smoothstep(2.3,4.78,offset.y))*light;
         float line=point.y-lowerEdge-.222;
         float water=.41+.28*sin(22.*u+.41*lidTracking.x)+.146*sin(31.*u);
         col+=mix(vec3(.142,.102,.074),vec3(.147,.203,.26),houndAir.z)*
           water*exp(-line*line*3.91)*smoothstep(.017,.41,opening);
         col+=vec3(.031,.018,.007)*exp(-pow(abs(trees-2.07)*1.04,2.))*houndSky.x;
         col+=vec3(.023,.013,.005)*exp(-pow(abs(f+7.24)*.823,2.))*houndSky.x;
+        ${cinema?`
+        // Sky refracted onto the lower iris, framed by the moist lid.
+        float amber=smoothstep(pupil-.65,pupil+1.33,r)*(1.-smoothstep(9.,11.6,r));
+        float waterEdge=exp(-pow(2.04*abs(line-.137),2.));
+        vec3 flame=mix(vec3(.109,.048,.018),vec3(.052,.032,.018),houndAir.z);
+        col+=flame*amber*shadow*lower*bars*.71;
+        col+=cool*light*sky*.022*fringe;
+        col*=1.-.22*(1.-smoothstep(1.1,7.1,upper-point.y));
+        col+=cool*waterEdge*(.046+.051*houndAir.y)*max(0.,water);
+        col+=cool*.34*light*exp(-dot(window+vec2(1.92,1.02),window+vec2(1.92,1.02))*3./width)/width;
+        `:''}
         col*=1.+.17*response.y+.32*houndSky.y;
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
@@ -1180,178 +1199,6 @@ function earFlex(pivot,side,anchor) {
   };
 }
 
-// The brisket slopes down and back into cover. It broadens below the
-// collar, with the near scapula crouched slightly ahead of its opposite.
-const neckProfile=[
-  [-584,1,-31,-163,1],[-498,83,-33,-149,94],[-384,101,-34,-127,122],
-  [-287,108,-29,-108,137],[-236,116,-26,-91,146],[-196,112,-25,-79,142],[-169,104,-23,-72,134],
-  [-142,90,-19,-68,119],[-110,78,-9,-59,101],[-61,78,-3,-41,90],
-  [-18,62,0,-42,51],[16,1,0,-54,1]
-];
-const backProfile=[
-  [-563,2,-33,-236,6],[-477,73,-38,-233,131],[-382,92,-41,-226,161],
-  [-259,101,-38,-223,163],[-185,95,-35,-212,151],[-139,84,-36,-203,147],
-  [-113,69,-38,-193,127],[-98,49,-39,-191,97],[-87,28,-37,-194,48],[-84,1,-39,-201,.1]
-];
-// The shoulder sling and collar are cut from the same parameterisation
-// as the coat. Their bindings lie against the ribs even in a deep lean.
-function brisket(t,row,pad=0) {
-  const [y,r,cx,cz,d]=row;
-  const shoulder=gauss((abs(t)-1.08)/.42,(y+212+13*sin(t))/51);
-  const pinch=gauss((y-sling(t))/(strapHalf(t)+2));
-  const roll=gauss((abs(y-sling(t))-strapHalf(t)-7.5)/6.43);
-  const belt=-9.41*pinch+2.36*roll;
-  const x=cx+(r+shoulder*6+pad+belt)*sin(t);
-  const crest=gauss((t-.138)/.433,(y+165)/65);
-  const hollow=gauss((abs(t)-.69)/.216,(y+199)/58);
-  const z=cz+(d+10.1*shoulder-11*hollow+8*crest+pad+belt)*cos(t);
-  return [x,y,z,shoulder,hollow];
-}
-function bibAt(t,h,pad) {
-  let a=0,b=1;
-  for(let i=0;i<13;i++){
-    const q=(a+b)*.5;
-    if(loft(neckProfile,q)[0]<h)a=q;else b=q;
-  }
-  return brisket(t,loft(neckProfile,.5*(a+b)),pad).slice(0,3);
-}
-const sling=t=>-243+78*(1-gauss(t/.934))+6*sin(t)-44*sat(1.21,2.67,abs(t));
-const strapHalf=t=>13.7+15.4*sat(1.03,2.64,abs(t));
-function trunk(body,m,coat,skin,grainTex) {
-  const back=m.surface(body,'Saddle',78,37,(u,v)=>{
-    const t=(u-.5)*TAU,[y,r,cx,cz,d]=loft(backProfile,v);
-    const ridge=gauss((t+.807)/.462,(y+129)/62);
-    const blade=gauss((t+1.43)/.59,(y+132-28*sin(2.32*t))/48);
-    const fold=sin(8.63*t+.129*y+.61*sin(.11*y-3*t));
-    const scruff=(fold*2.38+1.9*sin(.28*y+5.44*t))*sat(-173,-99,y)*sat(-.6,-1.29,t);
-    const x=cx+(r+4.38*ridge+9.21*blade+scruff)*sin(t),z=cz+(d+8.3*ridge+scruff)*cos(t);
-    const blaze=11.74*fleck(x*.24,y*.15,z*.12)+7.2*fleck(x*.086,y*.09,z*.11);
-    const marking=sat(-39,41,-y-151+65*cos(t+.37)+blaze)*sat(-287,-158,z);
-    const furrow=gauss((t+1.94+.003*y)/.143,(y+139)/46);
-    const flash=sat(-16,17,z+213+.47*(y+131)+blaze+8.97*sin(.09*y+.037*z));
-    let c=mix([.116,.053,.027],charcoal,.54+.21*fleck(x*.11,y*.135,z*.092));
-    const dark=sat(-12,18,-z+.35*y-129+14.7*sin(t*5.22+.031*y)+blaze);
-    c=mix(c,mix(umber,copper,.13+.32*blade),clamp(.57*marking+.64*blade+.23*ridge));
-    c=mix(c,sable,.84*dark);
-    c=mix(c,cream,.36*flash*sat(-.9,-1.23,t)*sat(-1.84,-1.46,t)*sat(-135,-186,y));
-    const h=.22+.57*sat(-257,-82,y)+.121*blade-.26*furrow+.081*fold;
-    return [x,y,z,scale(c,grain(x,y,z)*h),t*1.43+.074*sin(.043*y+.67*t),y*.012+.067*cos(t-.078*y)];
-  });
-  m.fur(back,4870,(x,y,z)=>{
-    const wave=sin(.103*y-.079*z+.52*sin(x*.11));
-    return [-.46+.11*wave,-.87-.22*wave,-.59+.12*sin(.13*x),8.23+wave*1.92,.426,.294+.084*wave];
-  },.29,(x,y,z)=>.061+sat(-259,-118,y)*sat(-347,-215,z)*sat(38,-91,x),rng(8056));
-  // Keep the leather against the particular cross-section it wraps.
-  // The crimped hairs above the strap hide a little of its rolled edge.
-  const throat=t=>-122.5+20.1*cos(t)+6.6*sin(t)+3.34*cos(t*2.1);
-  const neck=m.surface(body,'White bib',68,59,(u,v)=>{
-    const t=(u-.5)*TAU;
-    const [x,y,z,shoulder,hollow]=brisket(t,loft(neckProfile,v));
-    const bib=sat(-128,-190,y);
-    const stripe=sat(.48,.69,cos(t-.15)+.106*fleck(x*.36,y*.14,z*.15)+.081*fleck(x*.08,y*.094,z*.11)-.26*bib);
-    const saddle=sat(.21,-.47,cos(t)+.12*sin(3.6*t)+.104*fleck(x*.16,y*.11,z*.24));
-    const russet=mix(umber,copper,.19+.64*shoulder);
-    const patches=gauss((t+1.07-.21*sin(.068*y))/.237,(y+192)/42);
-    const white=clamp(stripe+.7*sat(.275,.697,patches+.216*fleck(x*.111,y*.11,z*.077)));
-    const c=mix(mix(russet,sable,saddle),cream,white);
-    const crease=gauss((y-throat(t)+13)/10);
-    const ao=.051+(.46+.067*sat(.08,1,cos(t-.26)))*gauss((y+159)/84)*(1-.47*crease-.24*hollow);
-    const press=gauss((y-sling(t)+4)/(strapHalf(t)+6.7));
-    return [x,y,z,scale(c,grain(x,y,z)*ao*(1-.74*press)),t*1.19-.047*sin(y*.066+t),y*.0094];
-  });
-  m.fur(neck,4550,(x,y,z)=>[x*.004+.21*sin(y*.047)-.15,-1,-.26,
-    10.2+3.46*gauss((y+155)/27),.59,.39],.41,(x,y,z)=>(z<0?.61:1.47)*(.18+gauss((y+152)/72)));
-  m.fur(neck,974,(x,y,z)=>[x*.012-.16,-1,.38,10.42,.481,.47],.39,
-    (x,y,z)=>sat(-25,31,z)*gauss((y+84-.076*x)/12.24),rng(90627));
-  // Longer broken locks curl out over the binding at the near shoulder.
-  // Their growth changes direction around the high part of the scapula.
-  m.fur(neck,1094,(x,y,z)=>{
-    const row=sin(.097*x-.107*z+.218*y+.72*cos(.23*z));
-    return [-.76+.31*row,-1+.26*row,.47+.69*row,14.67+4.6*row,.46,.473];
-  },.34,(x,y,z)=>sat(-27,-113,x)*gauss((y+129-.193*z)/19)*sat(-142,-83,z),rng(60198));
-  // Worn russet collar. Narrow rolled edges rather than a floating ring.
-  const band=node(body,'Leather collar');
-  const strapPoint=(t,y,r)=>bibAt(t,throat(t)+.716*y,(r-1)*88+1.56);
-  const leather=new THREE.MeshStandardMaterial({map:grainTex,bumpMap:grainTex,
-    bumpScale:.00059,roughness:.53,vertexColors:true});
-  const strap=[[-17,1.002],[-16,1.04],[-14,1.042],[-11,1.026],[11,1.026],[14,1.042],[16,1.04],[17,1]];
-  m.surface(band,'Collar strap',68,12,(u,v)=>{
-    const t=(u-.5)*TAU,[y,r]=loft(strap,v),[x,h,z]=strapPoint(t,y,r);
-    const c=mix([.193,.042,.019],[.089,.018,.009],sat(11,15,abs(y)));
-    return [x,h,z,scale(c,grain(x,y,z)*(.123+.388*sat(.21,1.08,abs(t)))),t*2.25,y*.027];
-  },leather);
-  const detail=[];
-  for(const s of [-1,1]){
-    for(let i=-14;i<=13;i++){
-      const points=[0,.03,.058].map(da=>{
-        const t=i*.096+da;
-        return strapPoint(t,s*10.6,1.031);
-      });
-      detail.push({points,radius:.59,tint:scale([.31,.184,.084],.36+.51*sat(1,7,abs(i)))});
-    }
-  }
-  strokes(band,'Waxed thread',detail,skin,3,4);
-  // The buckle sits to the left of the throat, mostly hidden by the jaw.
-  const brass=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.49,metalness:.53});
-  const bucklePt=(t,y,d=0)=>strapPoint(t,y,1.058+d*.012);
-  const rim=[[-.75,-12],[-.74,-16],[-.68,-17],[-.44,-17],[-.39,-14],
-    [-.39,13],[-.41,17],[-.70,17],[-.75,12],[-.75,-12]];
-  const patina=t=>mix([.162,.078,.027],[.53,.294,.096],.43+.29*sin(t*27)+.18*sin(t*66));
-  strokes(band,'Aged brass slide',[
-    {points:rim.map(([t,y])=>bucklePt(t,y)),radius:2.13,tint:patina},
-    {points:[bucklePt(-.54,17),bucklePt(-.544,1,1.2),bucklePt(-.54,-17)],radius:1.82,tint:patina},
-    {points:[bucklePt(-.56,1,2.1),bucklePt(-.46,2,2.7),bucklePt(-.38,1.4,1.5)],radius:1.37,tint:patina}
-  ],brass,23,6);
-}
-
-function weave(random) {
-  const n=128,data=new Uint8Array(n*n*4);
-  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
-    const x=i+1.82*sin(j*PI/8),y=j+1.16*sin(i*PI/8);
-    const over=(floor(x/8)+floor(y/8))&1;
-    const stem=over?sin(y*PI/8):sin(x*PI/8);
-    const warp=over?sin(x*PI/8):sin(y*PI/8);
-    const height=.016+.68*pow(abs(stem),1.39)+.248*abs(warp)+.12*abs(stem*warp);
-    const speck=(random()-.54)*.4;
-    const k=clamp(height+speck)*255;
-    data.set([k,k,k,255],4*(j*n+i));
-  }
-  const tex=new THREE.DataTexture(data,n,n,THREE.RGBAFormat);
-  tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
-  tex.magFilter=THREE.LinearFilter;
-  tex.minFilter=THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps=true;
-  tex.needsUpdate=true;
-  tex.name='Birch • linen weave';
-  return tex;
-}
-// A continuous strip of oilcloth broadens around the rear of the ribs.
-// Both cords follow its bound edges to the bottom of the white bib.
-function vest(chest,m,random,skin){
-  const fabric=weave(random);
-  const canvas=new THREE.MeshStandardMaterial({map:fabric,bumpMap:fabric,bumpScale:.00094,
-    vertexColors:true,roughness:.92});
-  const binding=[.079,.041,.024],linen=[.166,.128,.078];
-  const point=(t,w,pad=0)=>{
-    const fold=gauss((abs(w)-.865)/.116);
-    const lift=3.79+1.52*fold+.41*cos(16*t+.21*w)+pad;
-    return bibAt(t,sling(t)+strapHalf(t)*w,lift);
-  };
-  m.surface(chest,'Waxed canvas',104,12,(u,v)=>{
-    const t=(u-.5)*TAU,w=2*v-1;
-    const [x,y,z]=point(t,w,-4.43*sat(.869,1,abs(w)));
-    const c=mix(linen,binding,sat(.70,.841,abs(w)));
-    const light=(.77+.12*cos(t+.27))*(1+.118*sin(8*t+4*w));
-    return [x,y,z,scale(c,grain(x,y,z)*light),t*2.93,w*strapHalf(t)*.019];
-  },canvas);
-  const cords=[];
-  for(const s of [-1,1])cords.push({
-    points:Array.from({length:49},(_,i)=>point(-1.98+3.96*i/48,s*.82,.214)),
-    radius:1.29,tint:t=>scale(binding,.84+.19*sin(101*t))
-  });
-  strokes(chest,'Canvas piping',cords,skin,48,5);
-}
-
 function combineStatic(container,names) {
   const pieces=container.children.filter(o=>o.isMesh&&names.includes(o.name))
     .sort((a,b)=>names.indexOf(a.name)-names.indexOf(b.name));
@@ -1501,7 +1348,6 @@ export function createDog() {
   group.name='Birch';
   const sculpt=node(group,'Crouch');
   sculpt.scale.setScalar(S);
-  const chest=node(sculpt,'Breath');
   const head=node(sculpt,'Head');
   const random=rng();
   const furMap=fibres(random);
@@ -1510,11 +1356,7 @@ export function createDog() {
   const skin=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.62});
   const m=sculptor(random,coat);
   const grainTex=noseGrain(rng(51943));
-  const withers=node(chest,'Base of neck',-11,-198,-127);
-  const nape=node(withers,'Nape',11,198,127);
-  trunk(nape,m,coat,skin,grainTex);
-  const jacket=node(nape,'Shoulder harness');
-  vest(jacket,m,rng(71242),skin);
+  const gait=createHound(group,furMap);
   const sides=[-1,1];
   const aural=sides.map(track);
   cranium(head,m);
@@ -1528,9 +1370,7 @@ export function createDog() {
   const mouthSocket=node(head,'Mouth socket',0,-129.25,154);
   mouthSocket.scale.setScalar(.001/S);
   m.finish();
-  combineStatic(nape,['Saddle','White bib']);
   combineStatic(head,['Whiskers','Follicles','Lip margins']);
-  combineStatic(nape.getObjectByName('Leather collar'),['Aged brass slide','Waxed thread']);
   batchStrands(sculpt);
   const support=cupMandible(hinge);
   const {muscles,lids}=facialRig(head);
@@ -1555,6 +1395,7 @@ export function createDog() {
     const rise=clamp(state.rise??1,0,1.16),wind=state.wind??.55;
     const lookX=clamp(state.lookX??0,-1,1),lookY=clamp(state.lookY??0,-1,1);
     const carry=clamp(state.carry??0),fetch=clamp(state.fetch??0);
+    const braced=state.shelter||0;
     const rain=clamp(state.weather?.rain??0),wet=clamp(state.weather?.wet??0);
     const gust=clamp(state.weather?.squall??0);
     const flinch=clamp(state.flinch??0),proud=clamp(state.proud??0);
@@ -1582,7 +1423,8 @@ export function createDog() {
     if(rise<.35)lowSince=t;
     if(rise>.59&&lowSince>raised)raised=t;
     lastFlinch=flinch;lastCarry=carry;
-    group.visible=rise>.001;
+    // A fully folded stance is still above the soil. The grass and
+    // depth buffer provide all occlusion, even at zero head lift.
     const at=t%13.72;
     const atHand=t-stroked;
     const rub=clamp(settle(touch,pet,19,.67,dt),0,1.07)*(1-flinch);
@@ -1699,7 +1541,7 @@ export function createDog() {
       .69*comfort+.21*rebound+.48*insect*(1-.91*study));
     const excited=smile*(1-carry)*(1-startle)*(1-wring)*(1-.916*hear-.561*inspect)*(1-.971*rest)*(1-.529*glanceAtGrass)
       *(1-ask*cue(question,.747,.104,.457,.184));
-    const load=clamp(carry);
+    const load=clamp(carry), burden=load*(.61*(state.size??1)+.48*(state.pair??0)*(state.secondSize??1));
     const perched=load*sat(.48,.94,rise),showHeight=perched*max(0,rise-.916)*.57/S;
     const report=cue(t,raised+.258,.187,.083,.197)*perched;
     // Check the bird, draw it snugly into the mouth, then offer it higher.
@@ -1716,8 +1558,8 @@ export function createDog() {
     lastVelocity=velocity;
     const vertical=clamp(velocity*.21,-1,1);
     const lift=sin(stride),double=cos(2*stride-.31),lope=sin(stride-.77);
-    const bob=rush*(.73*double+.35*lope);
-    const bobHead=rush*(.72*cos(2*stride-1.81)+.21*sin(stride-1.3));
+    const bob=rush*(.21*double+.73*lope);
+    const bobHead=rush*(.15*cos(2*stride-1.81)+.52*sin(stride-1.53));
     const cock=tilt*(1-.21*carry)*(1-.71*rush)*(1-.63*rub)*(1-wring);
     const still=free*(1-rub)*(1-ask)*(1-insect);
     const watch=still*(.48+.52*point);
@@ -1732,12 +1574,12 @@ export function createDog() {
       +.23*(1-rise)+.193*trackDuck+.215*startle-.105*bark+.046*close-.055*lick
       -.079*vertical-.07*pop+.064*bobHead-.038*excited*pant+.069*recoil-.079*brace
       -.061*ask-.046*insect-.13*watch*sat(.42,.97,abs(lx));
-    const deliveryPitch=-.086-.171*ly+.019*breath-.034*vertical+.041*bobHead
-      -.044*reveal+.085*report+.054*shake;
-    const pitch=lerp(freePitch,deliveryPitch,load)-.098*rub+.033*sink*rub+.035*rebound-.38*observer*(cameraPitch-.113)+
+    const deliveryPitch=-.041-.247*ly+.012*breath+.039*vertical+.028*bobHead+.058*burden
+      -.069*reveal+.027*report+.034*shake;
+    const pitch=lerp(freePitch,deliveryPitch,load)+.287*(state.noseDown||0)-.304*(state.scentListen||0)-.098*rub+.033*sink*rub+.035*rebound-.38*observer*(cameraPitch-.113)+
       .042*check-.044*beam+.224*dip+.116*whip+.043*whip*cos(twistPhase*2.1)-.048*dryOff+
-      rain*.046*free+.039*hear-.045*hope+.069*itch-.082*puff-.043*abs(followDown);
-    const roll=-.104*lx+.31*cock+.019*sin(t*3.17)+excited*.044*sin(t*7.6)-.352*nuzzle+.073*rebound*towards
+      rain*.069*free+.148*braced+.039*hear-.045*hope+.069*itch-.082*puff-.043*abs(followDown);
+    const roll=(state.offerRoll||0)+.16*(state.counterweight||0)-.104*lx+.31*cock+.019*sin(t*3.17)+excited*.044*sin(t*7.6)-.352*nuzzle+.073*rebound*towards
       +still*(.066+.012*ribs-.018*cos(t*3.21))
       +.084*rush*lift+quarry*(.113*beam-.058*check-.068*load)+.071*startle-.167*shake+.964*snap-.139*dip+requestSide*(.059*hear+.064*reply);
     const turn=clamp((yaw-lastYaw)/max(dt,.009),-4,4);
@@ -1747,33 +1589,33 @@ export function createDog() {
     const lean=spring(balance,free*(.69*nuzzle+.18*spine)+.23*shoulder,12.8,dt);
     const low=(1-.58*rush)*(1-.44*wring);
     const reach=low*(.716+.284*watch)+.089*point+.118*ly+.126*sniff;
-    sculpt.position.set(0,.676-(1-rise)*.57,0);
-    chest.rotation.set(-.196*low-.056*load+.046*bob-.052*pop+.063*whip+.017*ribs,
-      .431*low+.179*spine+.113*rush*lift+.137*shoulder-.022*ribs,
-      -.193*low-.064*spine-.034*tilt+.074*rush*lift+.218*shoulder-.048*lean+.022*ribs,'YXZ');
-    chest.position.set(-11.2*low+13*spine+8.7*rush*lift+10.6*nuzzle+10.2*lean+8.31*brace-21.5*shoulder+2.37*ribs,
-      -18.2*low+4.68*ribs-13.2*sag+2.1*inhale+3.6*bark+10.75*bob-8.47*startle-12.6*perched-.205*showHeight-6.8*dip-2.8*whip-4.7*comfort,
-      12.1*reach+7.6*reveal+6.8*rush*lope+3.41*ribs-13.8*recoil+15.1*brace+10.1*ask+8.6*inspect);
-    chest.scale.set(1+.074*low+ribs*.031,1+.014*ribs+.009*perched+.00061*showHeight,1+ribs*.029);
-    withers.rotation.set(.028*ly+.029*sniff-.042*recoil+.038*brace+.021*reveal-.029*startle+.114*load,
-      .088*lx+.027*shake-.049*nuzzle+.137*load,.09*roll-.039*lx-.072*nuzzle+.124*whip*sin(twistPhase-.53),'YXZ');
-    withers.position.y=-198+8.22*reveal+2.39*sniff+3.66*rub+14.88*load;
-    head.rotation.set(pitch,yaw,roll,'YXZ');
+
+    const handler=state.handler||0;
+    const drooped=state.earDrop||0,peek=state.peek||0;
+    head.rotation.set(lerp(pitch,(state.replyPitch||0)-(.153-.107*peek)*bark,handler),
+      lerp(yaw,cameraYaw+(state.replyYaw||0),handler),lerp(roll,state.replyRoll||0,handler),'YXZ');
     // Pivot at the atlas behind the jaw, instead of spinning in eye space.
     tether.set(0,47,64).applyEuler(head.rotation);
     head.position.set(.57*tether.x+10.8*spine+7.8*rush*lope+sin(t*1.72)*2.1+32.7*nuzzle+quarry*(6.47*check-7.8*beam)-8.6*snap-requestSide*7.1*hope,
-      .55*(tether.y-56.4)+breath*2.91+ly*4.11+excited*pant*3.1+trail*6.7+
-        8.5*bobHead+9.8*pop-21.2*startle+18.74*reveal+13.1*carry-8.5*trackDuck-7.3*report+10.12*rub+5.29*rub*sink+5.29*check+3.4*beam-19.6*dip+5.74*dryOff-3.6*whip,
-      34.1*reach+.57*(tether.z-55.6)+sniff*7.41+breath*3.21+trail*7.4+6.94*bark
-        +9.45*rush*lift-16.7*startle+14.6*trackDuck+16.6*reveal+15.9*report+21.8*rub-27.3*recoil+18.7*brace+9.7*beam-9.5*whip+14.4*dip+20.3*ask+17.8*inspect);
+      .55*(tether.y-56.4)+breath*2.91+ly*4.11+excited*pant*3.1+trail*7.8-6.7*burden+
+        8.5*bobHead+9.8*pop-21.2*startle+14.21*reveal+14.7*carry-8.5*trackDuck-7.3*report+10.12*rub+5.29*rub*sink+5.29*check+3.4*beam-19.6*dip+5.74*dryOff-3.6*whip,
+      34.1*reach+19.3*burden+.57*(tether.z-55.6)+sniff*7.41+breath*3.21+trail*7.4+6.94*bark
+        +9.45*rush*lift-16.7*startle+14.6*trackDuck+22.4*reveal+6.2*report+12.4*burden+21.8*rub-27.3*recoil+18.7*brace+9.7*beam-9.5*whip+14.4*dip+20.3*ask+17.8*inspect);
+    if(peek){
+      head.position.x=lerp(head.position.x,.57*tether.x,peek);
+      head.position.y=lerp(head.position.y,.55*(tether.y-56.4)+breath*1.6,peek);
+      head.position.z=lerp(head.position.z,22+.57*(tether.z-55.6)+breath*1.3,peek);
+    }
     const opening=-.079+.004*breath+excited*(.333+.095*pant)+.133*rush*(1-load);
-    const jaw=lerp(lerp(lerp(opening,.393,bark),-.017,close),.163,lick);
-    const pressure=gripAngle+.009*breath+.007*reveal+.013*bobHead+.012*shake-.017*grip;
-    articulate(hinge,lerp(jaw,pressure,load),load);
+    const jaw=lerp(lerp(lerp(lerp(opening,.393,bark),-.017,close),.163,lick),-.028+.621*bark+.197*(state.arch||0),handler);
+    const pair=state.pair??0;
+    const pressure=gripAngle+.034*pair-.21*(1-(state.size??1))*(1-pair)+.009*breath+.007*reveal+.013*bobHead+.012*shake-.017*grip;
+    const openingBite=clamp((state.grip||0)*(.91-.757*load)+.71*(state.unload||0)*load);
+    articulate(hinge,lerp(lerp(jaw,pressure,load),.421+.239*load,openingBite),load);
     // Fill out the corner of the cheek and fold the chin under the keel.
-    support(load*(1+.057*grip));
-    mouthSocket.position.set(1.84*quarry*load,-102.4-32.6*load-(.58*breath+.94*reveal+.98*bobHead)*load+1.21*grip,
-      157-13.2*load+.73*breath*load-1.61*grip);
+    support(load*(1+.069*grip+.124*pair));
+    mouthSocket.position.set(1.84*quarry*load,-102.4-32.6*load+load*(1-(state.size??1))*29.-pair*1.3-(.58*breath+.94*reveal+.98*bobHead)*load+1.21*grip,
+      157-10.3*load+.73*breath*load-1.61*grip);
     mouth.scale.y=1.21+max(0,hinge.rotation.x)*4.06;
     const out=max(sat(.33,.822,excited)*(1-.87*tuck),.246*sat(.049,.23,hinge.rotation.x))*
       (1-sat(0,.22,carry))*(1-sat(.02,.47,lick));
@@ -1814,17 +1656,19 @@ export function createDog() {
       const flick=pow(max(0,cos(t*1.79+side*1.37)),35)*sin(t*23.4+side)+.79*rainHit+.516*pulse
         +.65*bark-.26*close+.23*sniff*side+.42*pop+.43*hearing*side+.69*shake*side-.38*recoil*side+.28*brace+
           (side===quarry?.47:-.16)*beam*sin((offerTime-.74)*18.6);
-      const high=side*tilt+side*requestSide*(.51*hear-.31*reply);
+      // Lift the brow and ear on the high side while looking at the player.
+      const query=(state.question||0)*side*head.rotation.z;
+      const high=side*tilt+side*requestSide*(.51*hear-.31*reply)+.99*query;
       const press=rub*(.5+.5*side*towards);
       const perk=clamp(.38*attention+.72*max(0,high)+.58*pop+.45*reveal+.49*hear+.28*hope);
       const weight=clamp(settle(earWeight[i],.78*trail+.112*sy.v+.37*flick+side*.089*turn+.216*press,
         i?16.41:18.63,.464+.192*wet,dt),-1,1);
-      ears[i].position.set(side*(72-2.6*perk-4.1*whip-3.9*cup),39+6.93*perk+8.23*cup-4.78*startle-2.77*rush*lift*side-11.6*press-2.32*wet-4.18*whip,-.8*perk-8.9*press+4.62*whip+5.19*cup);
+      ears[i].position.set(side*(72-2.6*perk-4.1*whip-3.9*cup),39-10.2*drooped+6.93*perk+8.23*cup-4.78*startle-2.77*rush*lift*side-11.6*press-2.32*wet-4.18*whip,-.8*perk-8.9*press-8.36*braced+4.62*whip+5.19*cup);
       ears[i].rotation.set(
         .097*ly+.17*trail+.026*sy.v+.027*sin(3.83*t+side)+.071*flick+.146*weight
           +.156*rush*sin(stride-.45*side)+.16*startle+.277*press+.339*fling*side+.126*snap+.21*hear*side*requestSide-.182*cup,
         -.093*lx-.032*turn+side*(.051*perk-.146*press+.145*cup-.071*watch)-.21*fling,
-        -.391*roll-.394*fling+.055*gust-.046*watch+side*(-.041+.091*max(0,trail)+.031*wind*sin(4*t+side)+.081*flick+.097*weight+
+        -.391*head.rotation.z-.142*drooped*side-.394*fling+.055*gust-.046*watch+side*(-.041+.091*max(0,trail)-.12*braced+.031*wind*sin(4*t+side)+.081*flick+.097*weight+
           .062*excited*(pant-.36)+.058*perk+.13*startle+.147*rush*(.5+.5*double)-.175*press+.108*rebound+.558*whip+.287*abs(fling)-.039*wet+.211*cup*(1-.34*sat(.169,.39,soundAge))),
         'ZXY');
       flex[i](
@@ -1838,23 +1682,25 @@ export function createDog() {
           side*(.18*dart+quarry*(.39*beam-.33*check))+.118*sin(t*3.82+side*1.38),-1,1);
       const soothe=comfort*(.48-.076*sink+.229*gauss((atHand-.381)/.211));
       const rested=soothe+.182*press+
-        perched*(.141+.078*handoff+.041*reveal+.049*side*quarry*offerGaze+.027*sin(5.23*t+side))*(1-.59*comfort);
+        perched*(.19+.121*handoff+.041*reveal+.049*side*quarry*offerGaze+.027*sin(5.23*t+side))*(1-.59*comfort);
       const eyelidTime=at-side*(.007+.006*high);
       const resting=max(blinkAt(eyelidTime,2.06,.073),blinkAt(eyelidTime,5.73,.062),
         blinkAt(eyelidTime,9.71,.069),.74*blinkAt(eyelidTime,10.03,.054),blinkAt(eyelidTime,12.81,.077));
-      const reactive=load*.87*blinkAt(offerTime,.397+.009*side,.049);
+      const reactive=load*max(.892*blinkAt(offerTime,.449+.009*side,.071),.41*blinkAt(offerTime,1.113+.009*side,.091));
       const squint=clamp(max(resting*(1-load)*(1-.93*earSignal),reactive,blink+.077*max(0,-high)+.051*excited+.049*study+
-        .061*rain+.32*rainHit+.085*(1-side)*dryOff,rested));
-      lids.setComponent(i,squint);
+        .097*rain+.208*braced+.41*rainHit+.085*(1-side)*dryOff,rested));
+      const eyeBlink=lerp(squint,.22*blink*(1-peek)+.061*(state.cover||0)+.04*resting,handler);
+      lids.setComponent(i,eyeBlink);
       const focusX=observer*(cameraYaw*9.44-.061*side)+watch*clamp(lx*7.78,-1.96,1.96);
       const focusY=observer*((cameraPitch-.113)*9.91+.49)+watch*(1.39+.61*ly);
-      eyes[i](ex+focusX-side*2.89*study+3.58*followDown+1.67*itch*mote,
-        ey+focusY-2.13*study-1.84*itch+1.66*abs(followDown),
-        squint,yaw-cameraYaw,pitch+cameraPitch-.113,brow,dilation,attention,roll);
+      eyes[i](lerp(ex+focusX-side*2.89*study+3.58*followDown+1.67*itch*mote,clamp((cameraYaw-head.rotation.y)*12.6+2.16*peek-side*.44,-5.7,5.7),handler),
+        lerp(ey+focusY-2.13*study-1.84*itch+1.66*abs(followDown),clamp(13.8*(head.rotation.x+cameraPitch)+.44+1.65*peek,-4.6,5.08),handler),
+        eyeBlink,head.rotation.y-cameraYaw,head.rotation.x+cameraPitch-.113,brow+.24*peek,dilation,attention,head.rotation.z);
       if(i===0)left=brow;else right=brow;
     }
+    gait.solve(t,dt,state,sculpt,head,mouthSocket,nose);
     muscles.set(left,right,carry+.057*grip,excited-.22*startle+.36*lick+.36*sample+.13*beam+.39*bark);
     weather(t,dt,state.weather,whip);
   }
-  return {group,update,mouthSocket,waterAnchors,nose};
+  return {group,update,gait:gait.probe,mouthSocket,waterAnchors,nose,load:sculpt.userData.load};
 }

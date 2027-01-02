@@ -19,7 +19,9 @@ npm ci
 npm run build
 ```
 
-打开 `dist/index.html`。
+打开 `dist/index.html`。按 **P → HDR** 查看状态和校准白阶。兼容的独立窗口默认自动开启，内嵌页面使用 SDR。[显示设置与脚边留鸭](HDR.zh-CN.md) · 运行 `npm test` 检查玩法。
+
+`npm run build:ab` 生成玩法相同的两版游戏，A 保留原光影，B 使用新光影。安装 Chromium 后运行 `npm run compare`，可生成同帧对比页 `dist/AB.html` 和离线压缩包。对比页也能直接进入双鸭、三鸭练习。运行 `npm run test:compare` 检查成品。
 
 ### [MIT + 强制署名](../LICENSE)
 

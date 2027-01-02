@@ -1,5 +1,8 @@
+import {cloudFieldGLSL,cloudUniforms} from './cloudLight.js';
+import {cinema} from './edition.js';
 import * as THREE from 'three';
-import { foldedWing, carriedDrake, carriedVertex } from './duckCarry.js';
+import {shareBiteShadow,biteUniforms,biteShader} from './retrieval-light.js';
+import { foldedWing, carriedDrake, carriedVertex, restFeathers } from './duckCarry.js';
 import { flightPose } from './duckFlight.js';
 import { featherShape,plumageFunctions,plumageUniforms,setPlumage } from './duckPlumage.js';
 
@@ -178,7 +181,7 @@ function selectDetail(mesh) {
     if(camera.isOrthographicCamera)level=0;
     else if(viewport.w>64) {
       center.setFromMatrixPosition(this.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
-      const pixels=viewport.w*camera.projectionMatrix.elements[5]*.5/max(.05,-center.z);
+      const pixels=viewport.w*camera.projectionMatrix.elements[5]*.5*this.matrixWorld.getMaxScaleOnAxis()/max(.05,-center.z);
       last=level=pixels<(last===0?344:309)?0:pixels<(last===2?652:706)?1:2;
     }
     geometry.setDrawRange(levels[level][0],levels[level][1]);
@@ -216,8 +219,22 @@ function skinPoint(x, theta, lift=0,form=profile) {
   if (x< -81 && x> -186 && c<0) {
     lift+=5.7*Math.exp(-(.0016*(x+136)**2+19*(c+.54)**2));
   }
+  // The flight muscles sit forward of the lowest line of the keel.
+  // The flank rounds out over the thigh, then tucks up ahead of it.
+  const flying=form===profile;
+  const muscle=flying?smooth(-99,5,x)*smooth(156,74,x):0;
+  const hollow=flying?smooth(-167,-98,x)*smooth(35,-69,x):0;
+  const tract=flying?smooth(-189,-151,x)*smooth(152,109,x):0;
   const keel = 1 - .047 * c * smooth(165,45,x);
   let y = mix(bottom,top,.5+.5*c) + lift*c, z = s*(width*keel + lift);
+  if(flying && x<157){
+    const co=smooth(-.31,-.96,c);
+    const chest=muscle*(1.4+3.8*Math.exp(-20*(c+.69)**2));
+    const groove=tract*co*Math.exp(-47*s*s);
+    const line=tract*Math.exp(-43*(c+.37+.0015*x)**2);
+    y+=(7.1*hollow-4.5*muscle)*co + 2.8*groove+line*1.7;
+    z+=s*(chest-5.1*hollow-3.1*line);
+  }
   // Continuous cheek planes and the small hollow around each eye.
   if (x>211) {
     const socket = Math.exp(-((x-265)**2 + (y-41)**2)/93);
@@ -260,7 +277,8 @@ function contour(b, random,form=profile) {
         const at = max(-214,start-length*f);
         const a = theta + step*tilt*t + u*breadth*(.65+.35*sin(t*2.55));
         const h = scale*(.07 + f*(1.6-.22*u*u) + .18*cos(u*3))*smooth(-214,-190,at);
-        return [skinPoint(at,a,h,form),DOWN,WHITE,u,t,.97+.06*id,id,head];
+        const overlap=form===profile?h*(1+(1-head)*(.18+.275*id)):h;
+        return [skinPoint(at,a,overlap,form),DOWN,WHITE,u,t,.97+.06*id,id,head];
       });
     }
     x -= span*.53;
@@ -982,6 +1000,7 @@ void main(){
 `;
 
 const fragmentShader = common+`
+${cinema?biteShader+cloudFieldGLSL:''}
 uniform sampler2D grainMap;
 uniform vec2 wingLift;
 uniform vec4 face;
@@ -1051,9 +1070,9 @@ void main() {
     // Follow the arc of the keel. The pigmented breast feathers overlap the
     // flank in loose tracts, each with a slightly irregular edge.
     vec3 clusters=noiseAt(a*vec2(.062,.105));
-    float bib=66.-17.*smoothstep(.42,1.76,arc)-9.*smoothstep(1.79,2.71,arc)+6.*sin(arc*2.2+.67);
+    float bib=61.-18.*smoothstep(.42,1.76,arc)-14.*smoothstep(1.79,2.71,arc)+7.*sin(arc*2.2+.67);
     float ends=(kind>.5 ? t*(1.-u*u*.24)*13.-6.+(id-.5)*13. : 0.);
-    float bronze=smoothstep(-9.,9.,x-bib+ends+clusters.r*14.+tufts.g*9.+relief*14.);
+    float bronze=smoothstep(-11.,14.,x-bib+ends+clusters.r*18.+tufts.g*12.+relief*16.);
     float sweep=1.74*sin(2.39*arc+.31)-1.48*sin(arc*4.12-.78);
     float lineX=x+(p.y-16.)*.248+sweep+.98*clusters.g+1.74*relief;
     float edgeVar=1.33*tufts.b+.72*fleck.r+.46*sin(arc*12.+p.z*.11);
@@ -1246,6 +1265,42 @@ void main() {
       gain+=.141*neck*barbs;
       gloss+=vec3(.025,.034,.031)*neck*max(0.,.26*fleck.r+barbs-.221)*(.14+.86*sky);
     }
+    if(!held){
+      // Layers of down run around the sternum and splay across the
+      // flanks. Feather roots remain in shadow during a wing sweep.
+      float apron=band(-171.,145.,x,24.)*smoothstep(.66,2.31,arc);
+      float tuck=band(-146.,18.,x,38.)*band(1.84,2.16,arc+.0026*x+.046*tufts.g,.142);
+      float keelLine=band(-111.,77.,p.x,47.)*smoothstep(2.73,3.14,arc);
+      float comb=smoothstep(.073,.248,relief+.24*tufts.b+.28*fleck.r);
+      float lobe=kind>.5?smoothstep(.32,.96,t)*(1.-.66*u*u):.18;
+      float fillLight=sat(.29+.61*nl+.17*sky);
+      float breakUp=.63*fleck.g+.46*tufts.b+.39*relief;
+      gain*=1.+apron*(.041*breakUp+.084*(lobe-.36)+.033*comb+.067*(id-.48));
+      occlusion*=1.-tuck*(.21+.34*lobe+.17*breakUp)-.226*keelLine;
+      gloss+=vec3(.121,.086,.057)*apron*fillLight*comb*sat(.26+.83*lobe+breakUp);
+    }
+    if(breed>1)bodyMarks(p,arc,fine,tufts,relief,nv,nl,albedo,gloss);
+    ${cinema?`
+    if(breed==0){
+      // Broken iridescence along tracts of short nape feathers. Small
+      // changes of tangent move separate groups in and out of reflection.
+      float napeMask=smoothstep(162.,178.,p.x)*(1.-smoothstep(244.,278.,p.x));
+      vec2 rows=vec2(p.x*.117,arc*6.8)+.34*tufts.xy+.14*fine.gb;
+      vec2 coarse=noiseAt(floor(rows)+32.).gb;
+      float fan=sin(4.83*rows.y+.93*rows.x+coarse.x*4.81+2.1*fleck.r);
+      fan*=.51*(1.-smoothstep(.18,.81,length(fwidth(rows))));
+      float tilted=sat(.43+.18*fan+1.23*coarse.y+.66*fleck.b+.74*relief);
+      vec3 spectrum=mix(vec3(.007,.051,.074),vec3(.072,.213,.067),tilted);
+      float angle=sat(.53+.48*dot(N,V)+.34*nl);
+      gloss*=1.-napeMask*(.617-.43*tilted);
+      gloss+=napeMask*spectrum*angle*angle*(.25+.65*tilted)*(.19+.81*sky);
+      gain*=1.+napeMask*(.23*tilted-.139);
+    }else if(breed==4||breed==5){
+      float velvet=1.-smoothstep(.072,.238,albedo.g);
+      float trace=sat(.49+.66*tufts.g+.75*relief+.56*fleck.b);
+      gloss+=vec3(.074,.092,.137)*velvet*(.33+.67*sky)*(.39+.61*trace)*(.48+.52*nv);
+      albedo+=vec3(.047,.044,.039)*velvet*(.39+.61*trace);
+    }`:''}
     if(climate.x>.001) rainSheen(a,nh,nl,rim,sky,gloss,gain);
   } else if(kind<4.5) {
     float top=step(0.,dot(N,vDorsal));
@@ -1367,7 +1422,39 @@ void main() {
         float blade=band(.315,.91-.226*frost,t+fleck*.083+.07*(id-.5),.192);
         float open=smoothstep(-.338,.542,u+.091*fleck)*(1.-.56*smoothstep(.673,.993,u));
         float transmitted=beam.w*sat(.311-nl)*(.821+.32*id+.43*fleck);
-        gloss+=vec3(.429,.205,.118)*blade*prim*open*(.041+.959*transmitted);
+        ${cinema?`
+        // The outer vane admits warm sun. A second web and the rachis
+        // strongly attenuate it. Narrow gaps are allowed to be much brighter.
+        float split=smoothstep(.26,.91,t+.097*fleck+.137*(id-.5));
+        float thin=mix(.08,1.,split)*(.17+.83*open)*(1.-.72*shaft);
+        float window=thin*prim;
+        float scatter=pow(sat(dot(-V,sun)*.5+.5),3.);
+        float vein=pow(1.-abs(dot(normalize(vDorsal),V)),2.);
+        float glancing=(.34+.66*sky)*(.59+.41*vein);
+        float web=sat(prim+band(.52,1.49,part,.16));
+        if(!held){
+          vec3 ash=vec3(.64,.62,.59)*dot(albedo,vec3(.422,.829,.287));
+          albedo=mix(albedo,ash,.46*prim+.16*(1.-top)*(1.-web));
+          gain*=1.+prim*(.122-.104*thin)+.061*barb.b;
+          translucence*=mix(.85,.34+1.35*thin,web);
+          gloss*=.64+.29*glancing;
+          gloss+=vec3(.285,.139,.055)*window*(.68+.8*scatter)*transmitted;
+          gloss+=vec3(.04,.054,.073)*glancing*web*(.41+.36*fleck+.59*edge);
+          float shelter=1.-smoothstep(82.,241.,span+.32*p.x+7.*fleck);
+          float fold=sat(.48+fleck+.91*barb.g-.31*shaft);
+          float layer=mix(.68,1.19,smoothstep(.231,.78,id+.32*fleck));
+          float tipLight=window*(.13+.87*fold)*layer;
+          float shadowBand=band(.25+.32*id,.72+.25*id,t+.19*u+.11*fleck,.137);
+          translucence*=mix(.59,1.12,layer*.75)*(1.-.67*shelter);
+          gain*=1.-.173*shelter-.145*shadowBand*prim;
+          albedo=mix(albedo,vec3(.49,.473,.431),.34*shelter+.128*web*(1.-top));
+          gloss+=vec3(.246,.151,.073)*transmitted*tipLight;
+          gloss*=1.-.42*shelter;
+          float shaftGlint=smoothstep(.3,.84,fold)*(.26+.71*id);
+          gloss+=vec3(.158,.083,.027)*edge*transmitted*shaftGlint*web*split;
+          translucence*=1.+.42*window;
+        }`:`
+        gloss+=vec3(.429,.205,.118)*blade*prim*open*(.041+.959*transmitted);`}
         // A bright, tapered rachis casts a narrow shadow on one web. Keep
         // the shaft visible from below even with strong transmission.
         float axillary=band(-7.37,-6.59,part,.19);
@@ -1445,6 +1532,10 @@ void main() {
       gloss=vec3(.027)*pow(nh,10.);
     }
     if(hen)albedo=henVanes(albedo,p,kind,part,uv,id,top);
+    if(breed>1){
+      albedo=vaneMarks(albedo,kind,part,uv,top,id,span);
+      gloss*=.61;translucence*=breed==4?.32:.61;
+    }
     if(climate.x>.001){
       vec2 surface=vec2(p.x,abs(p.z)+.22*p.y);
       if(held)surface=vec2(p.x,p.y+.42*abs(p.z));
@@ -1495,6 +1586,12 @@ void main() {
       band(283.,342.,p.x,7.)*(.857+.26*pores.r);
     gloss+=vec3(.336,.191,.095)*band(.592,.79,t,.075)*part*band(305.,342.,p.x,8.);
     gloss+=vec3(.162,.105,.034)*crossing*(1.-nail)*(.19+.81*sky)*(.34+.66*nv);
+    if(breed>1){
+      vec3 slate=mix(vec3(.264,.37,.462),vec3(.482,.607,.716),float(breed==5));
+      float dark=breed==3||breed==5?smoothstep(333.,349.,p.x):.81;
+      albedo=mix(slate,vec3(.064,.079,.093),dark+.1*nail)*(.88+.194*pores.b);
+      gloss*=vec3(.41,.6,.81);
+    }
     if(climate.x>.001) rainSheen(p.xz,nh,nl,rim,sky,gloss,gain);
     float inside=part*smoothstep(.874,.953,t)+(1.-part)*(1.-smoothstep(.015,.086,t));
     if(!held&&inside>0.){
@@ -1517,6 +1614,7 @@ void main() {
     gloss=vec3(.379,.256,.181)*pow(nh,21.)+vec3(.076,.056,.049)*rim;
     float wet=pow(sat(1.-abs(nv-.49)),9.)*sat(.69+N.y)*(1.-part);
     gloss+=wet*vec3(.362,.203,.112);
+    if(breed==3||breed==5)albedo=vec3(.259,.292,.329);
     if(held) gain*=.93-.07*part;
     else gloss+=vec3(.169,.037,.011)*beam.w*sat(.49+.39*sky+.41*nl)*(.84+.36*skin.g);
   } else if(kind<8.5) {
@@ -1563,6 +1661,7 @@ void main() {
     gloss+=vec3(.057,.036,.024)*lash*sat(.18+.43*sky+.51*nl+.21*nv);
     // Lower lid closes over a shifting iris. A translucent inner lid sweeps
     // ahead of it for the first part of a blink.
+    if(breed==4||breed==5)albedo=mix(albedo,vec3(1.,.748,.169)*(.9+.24*spokes.r),iris);
     float shut=held?max(.935,face.x):face.x;
     float lower=mix(-1.18,-.038,shut)+.228*u*u;
     float upper=mix(1.13,-.101,shut)+.228*u*u;
@@ -1598,14 +1697,34 @@ void main() {
   }
   vec3 amb=mix(vec3(.376,.134,.065),vec3(.224,.261,.317),sky)*fill.rgb;
   if(hen) amb+=vec3(.003,.076,.105)*(1.-sky)*fill.rgb;
-  vec3 irradiance=amb+beam.rgb*pow(max(0.,nl),1.18)*(1.-.91*shadow);
+  ${cinema?`
+  // Hemispherical skylight plus a second bounce from the grass and wheat.
+  // The warm horizon lifts the flanks, the zenith colours the speculum.
+  amb=mix(vec3(.309,.217,.139),vec3(.255,.323,.416),sky)*fill.rgb;
+  amb+=vec3(.057,.046,.029)*(4.*sky*(1.-sky));
+  amb+=vec3(.052,.068,.089)*fill.a;
+  if(held){
+    // Skylight is reflected off the dog's warm white muzzle onto the
+    // hanging plumage even when a low sun is entirely behind the head.
+    amb+=mix(vec3(.157,.129,.087),vec3(.098,.137,.196),sky);
+    float intercepted=retrieveShadow(cameraPosition-vView,N,nl);
+    shadow=1.-(1.-shadow)*(1.-intercepted*.986);
+    occlusion*=1.-.069*intercepted*(1.-fill.a);
+  }`:''}
+  float keyLight=${cinema?'.137+.863*cloudDirect(cameraPosition-vView)':'1.'};
+  vec3 irradiance=amb+keyLight*beam.rgb*pow(max(0.,nl),1.18)*(1.-.91*shadow);
   vec3 pass=mix(vec3(1.52,.764,.372),vec3(1.926,.716,.237),climate.w);
-  irradiance+=pass*beam.w*translucence*max(0.,-nl)*(1.-.84*shadow);
+  ${cinema?`
+  pass=mix(vec3(1.15,.843,.591),vec3(1.724,.772,.354),climate.w);
+  irradiance+=keyLight*beam.rgb*.061*smoothstep(-.52,.31,nl)*(1.-shadow);
+  gloss*=mix(vec3(.95,.982,1.),vec3(.692,.78,.89),fill.a);
+  `:''}
+  irradiance+=pass*keyLight*beam.w*translucence*max(0.,-nl)*(1.-.84*shadow);
   gloss*=mix(vec3(1.),vec3(.702,.791,.928),fill.a);
-  gloss*=1.-.32*fill.a;
-  occlusion*=1.-shadow*.28;
+  gloss*=(1.-.32*fill.a)*(.31+.69*keyLight);
+  occlusion*=1.-shadow*${cinema?'(held?.153:.28)':'.28'};
   vec3 linearColor=pow(max(albedo*gain,vec3(.001)),vec3(2.2))*irradiance;
-  gl_FragColor=vec4((linearColor+gloss*(1.-.81*shadow))*occlusion,1.);
+  gl_FragColor=vec4((linearColor+gloss*(1.-${cinema?'(held?.66:.81)':'.81'}*shadow))*occlusion,1.);
   #include <colorspace_fragment>
 }
 `;
@@ -1615,32 +1734,35 @@ void main() {
 function plumage(uniforms,held=false) {
   return new THREE.ShaderMaterial({
     name:'Mallard plumage', vertexShader,fragmentShader,side:THREE.DoubleSide,
-    uniforms:{...uniforms,...plumageUniforms(),held:{value:held},grainMap:{value:noiseTile()}}
+    uniforms:{...uniforms,...plumageUniforms(),...cloudUniforms(),...(cinema?biteUniforms():{}),held:{value:held},grainMap:{value:noiseTile()}}
   });
 }
 
 // wings[0] and wings[1] are live local-space points, in metres, sampled down
 // the left and right wing from the shoulder to the longest primary.
-export function createDuck(seed=1) {
+export function createDuck(seed=1,geometry=null) {
   const random=rng(seed), bias=random()*TAU;
-  const b=new Skin();
-  contour(b,random);
-  filaments(b,rng(seed+439));
-  collarTips(b,rng(seed+1339));
-  head(b);
-  stern(b,random);
-  feet(b,bias);
-  wing(b,random,-1); wing(b,random,1);
+  if(!geometry){
+    const b=new Skin();
+    contour(b,random);
+    filaments(b,rng(seed+439));
+    collarTips(b,rng(seed+1339));
+    head(b);
+    stern(b,random);
+    feet(b,bias);
+    wing(b,random,-1); wing(b,random,1);
+    geometry=b.geometry();
+  }
   const pose=flightPose(bias);
   const mat=plumage(pose.uniforms);
-  const group=new THREE.Group(), mesh=new THREE.Mesh(b.geometry(),mat);
+  const group=new THREE.Group(), mesh=new THREE.Mesh(geometry,mat);
   selectDetail(mesh);
   group.name='Mallard';
   mesh.name='Drake';
   group.add(mesh);
-  function update(t,dt,state={}) {
-    setPlumage(mat.uniforms,state);
-    pose.update(group,t,dt,state,mat.uniforms.sun.value);
+  function update(t,dt,state={},measure=true) {
+    if(measure)setPlumage(mat.uniforms,state);
+    pose.update(group,t,dt,state,mat.uniforms.sun.value,measure);
   }
   update(0,0);
   // Both a grazing shot and the moving sun shadow only need coverage.
@@ -1658,7 +1780,7 @@ export function createDuck(seed=1) {
 }
 
 // Attach to the millimetre-scaled retrieval socket on the hound's jaw.
-export function createQuarry(seed=1207) {
+export function createQuarry(seed=1207,light) {
   const random=rng(seed), bias=random()*TAU;
   const b=new Skin(48*1024);
   contour(b,random,foldedProfile);
@@ -1676,7 +1798,22 @@ export function createQuarry(seed=1207) {
     return [p,TAIL,[33,27,26],cos(a),t,.8+.18*sin(t*Math.PI),0,2];
   },true);
   for(const side of [-1,1]) foldedWing(b,random,side,section,QUILL,MANTLE);
-  const q=carriedDrake(b.geometry(),plumage);
+  const geometry=b.geometry();
+  const q=carriedDrake(geometry,plumage);
+  q.partner=carriedDrake(geometry,plumage,true);
+  q.restingBird=()=>{
+    const bird=carriedDrake(geometry,plumage).group.children[0];
+    bird.name='Folded wing in the grass';
+    restFeathers(bird.material.uniforms,1,new THREE.Matrix4());
+    bird.onBeforeRender=()=>geometry.setDrawRange(...geometry.userData.levels[0]);
+    if(cinema&&light)shareBiteShadow(bird,light);
+    return bird;
+  };
   selectDetail(q.group.children[0]);
+  selectDetail(q.partner.group.children[0]);
+  if(cinema&&light){
+    shareBiteShadow(q.group.children[0],light);
+    shareBiteShadow(q.partner.group.children[0],light);
+  }
   return q;
 }

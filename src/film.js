@@ -1,3 +1,4 @@
+import {cinema} from './edition.js';
 // The grading happens before the UI is composed. No CSS filters and no
 // second copy of the scene. Highlights are allowed to exceed 1 in the
 // floating-point negative until the shoulder brings them back into gamut.
@@ -28,6 +29,13 @@ vec3 printLight(vec3 c,vec2 uv,float y,float rain,float sunset,float beam,float 
     float highlight=max(.0,dot(textureLod(daylight,uv,1.7).rgb,lum)-.61);
     c+=vec3(1.,.83,.61)*(.084*min(highlight,1.7)*mask);
   }
+  ${cinema?`
+  // A small amount of light returns from the backing. Only the warm
+  // wavelengths spread beyond the hot core of a specular reflection.
+  vec3 halo=textureLod(daylight,uv,2.32).rgb;
+  float residual=max(0.,dot(halo,lum)-.41);
+  c+=min(.81,residual)*max(vec3(0.),halo-c)*vec3(.117,.048,.014);
+  `:''}
   float separation=clamp(dot(c-blur,lum),-.062,.083);
   c*=1.+separation*mix(.79,1.14,step(2.5,fidelity))*(1.-.81*soft);
   c+=vec3(1.,.716,.358)*beam*mask*(.014+.012*sunset)*smoothstep(.074,.5,y);
@@ -59,6 +67,19 @@ vec3 develop(vec3 linear,float sh){
     c=mix(vec3(l),c,1.+vivid*(.61+.39*mid));
     c+=(.322+.108*wetLight)*curve+vec3(-.004,.003,.007)*lo+vec3(.01,.004,-.009)*hi;
     c+=(vec3(.003,.007,.001)+wetLight*vec3(.018,.018,.012))*mid;
+    ${cinema?`
+    // Soft density toe, cool secondary illumination in open shade,
+    // slightly warm paper white. Do not bleach colour in storm light.
+    float day=1.-skyLight.z;
+    vec3 dark=vec3(.007,.014,.021)*(.87+.13*wetLight);
+    c+=dark*lo*day*(1.-.86*hi);
+    c+=vec3(.009,.003,-.006)*mid*(1.-wetLight)*day;
+    c+=(.209-.101*wetLight)*curve;
+    c=mix(vec3(dot(c,lum)),c,1.-.047*room*day);
+    float top=max(c.r,max(c.g,c.b));
+    float shoulder=smoothstep(.798,1.016,top);
+    c=mix(c,c*(1.-.024*shoulder),hi);
+    `:''}
   }else if(film<2.5){
     // Amber: honey whites and warm lifted blacks.
     c=mix(vec3(l),c,.903);

@@ -44,15 +44,15 @@ export function createViewfinder(hunt){
     const greet=b.state==='fly'?mix(.012,.164,ramp(.165,.407,b.y)):.164;
     const reward=demo&&hand&&hand.pet>.025?greet*ramp(.0,.529,hand.pet)*ramp(1.15,.491,t-hand.touch):0;
     const cinematic=o.follow&&!o.zoom?Math.max(d.cine,reward):0;
-    o.cine=damp(o.cine,cinematic,18.57,dt);
+    o.cine=damp(o.cine,cinematic,cinematic>o.cine?5.1:3.8,dt);
     if(o.cine<.0007)o.cine=0;
     const dog=o.cine;
     const framing=1.48+.52*portrait+.156*(1-dog);
     const sx=.50+clamp((reward>d.cine?d.x:d.focusX)*inv,-.308,.308)*framing+(d.shoulder||0);
     o.subject=damp(o.subject,sx,11.02,dt);
     if(dog<.007)o.subject=sx;
-    const reach=dog*(.476+.302*ramp(.45,.86,a)+.432*wide)*(1-.67*o.track);
-    const anchorY=demo?.935:1.041+.047*portrait-.056*ramp(.68,1.23,reach);
+    const reach=dog*(.076+.079*ramp(.45,.86,a)+.051*wide)*(1-.67*o.track);
+    const anchorY=demo?.935:1.041+.047*portrait-.056*ramp(.68,1.23,reach)+.077*d.pair;
 
     // Give the bird time to enter before moving, and let go early
     // enough that the landscape is settled again as it leaves.
@@ -68,9 +68,9 @@ export function createViewfinder(hunt){
     }
     // Favour the direction of flight. No automatic focal-length change
     // while either target can still be fired on during actual play.
-    const playBias=player&&o.follow&&!o.zoom&&b.state==='fly'&&hunt.birds[1].state!=='fly'?tilt:0;
+    const playBias=player&&o.follow&&!o.zoom&&b.state==='fly'&&hunt.birds[1].state!=='fly'&&hunt.birds[2].state!=='fly'?tilt:0;
     o.pan=damp(o.pan,playBias,3.26,dt);
-    const runway=o.track*(.396+.211*wide+.077*(1-portrait));
+    const runway=o.track*(.023+.017*wide+.009*(1-portrait));
     // The upper wing describes a wider arc than the head. Leave room
     // for the entire stroke instead of panning with each moving tip.
     const tx=clamp(o.leadX*1.68-.34,-.014,1.014),ty=clamp(o.leadY*1.55-.345,.001,.574);
@@ -87,9 +87,39 @@ export function createViewfinder(hunt){
       o.x=.5+offsetX/scale;
       o.y=.5+offsetY/scale;
     }else{o.x=o.y=.5}
-    o.roll=(o.pan*.0062+o.track*.0087*b.dir+dog*.0055*Math.sin(4.61*t))*(1-manual);
-    o.dolly=(.107*o.track+.151*dog+.019*Math.sin(.863*t))*Number(o.follow);
+    // The tracked bird can change on a single frame. The horizon cannot.
+    const bank=o.pan*.0062+o.track*.0073*b.dir+dog*.0017*Math.sin(3.77*t);
+    o.roll=damp(o.roll,bank*(1-manual),5.41,dt);
+    o.dolly=(.059*o.track+.145*dog+.019*Math.sin(.863*t))*Number(o.follow);
     o.nature=Math.max(.74*o.track,.86*dog);
   }
-  return {optics:o,focus,magnify,update};
+  // All autonomous subjects share one lens. Filter the shift of the
+  // optical centre in film space (the crop pivot is undefined at 1x).
+  const film=new Float64Array(6);
+  function ease(i,goal,dt,rate,speed){
+    const dx=film[i]-goal;
+    const a=film[i+3]+rate*dx;
+    const decay=Math.exp(-rate*dt);
+    film[i+3]=clamp((film[i+3]-a*rate*dt)*decay,-speed,speed);
+    film[i]+=clamp(goal+(dx+a*dt)*decay-film[i],-speed*dt,speed*dt);
+    return film[i];
+  }
+  function settle(dt){
+    if(o.zoom||manual>.0001||dt<=0){
+      film[0]=o.k-1;film[1]=(o.x-.5)*film[0];film[2]=(o.y-.5)*film[0];
+      film.fill(0,3);
+      return;
+    }
+    const k=o.k-1;
+    const rate=hunt.active()&&!k?10:6.85;
+    const f=ease(0,k,dt,rate,.187);
+    const x=ease(1,(o.x-.5)*k,dt,rate,.054);
+    const y=ease(2,(o.y-.5)*k,dt,rate,.096);
+    if(f<.00015){
+      o.k=1;o.x=o.y=.5;
+    }else{
+      o.k=1+f;o.x=.5+clamp(x/f,-.53,.53);o.y=.5+clamp(y/f,-.54,.591);
+    }
+  }
+  return {optics:o,focus,magnify,update,settle};
 }

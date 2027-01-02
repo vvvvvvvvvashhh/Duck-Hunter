@@ -32,6 +32,7 @@
 </svg>
 <main id="range" tabindex="-1">
   <canvas id="stage" role="application"></canvas>
+  <canvas id="hdrView" aria-hidden="true" hidden></canvas>
   <div id="headland" aria-hidden="true"></div>
   <div id="mast" aria-hidden="true"><svg class="crest" aria-hidden="true" viewBox="0 0 100 75"><use href="#seal"/></svg><div><b id="mastTitle">Duck Hunter</b><span id="hudRound"></span></div></div>
   <canvas id="gauge" role="button" tabindex="0"></canvas>
@@ -69,9 +70,26 @@
     <svg class="print" viewBox="0 0 720 300" aria-hidden="true"><use href="#grain"/></svg>
     <div class="tools">
       <label id="locale"><svg class="ink" aria-hidden="true" viewBox="0 0 24 24"><use href="#globe"/></svg><span id="localeName"></span><svg class="ink caret" viewBox="0 0 15 10" aria-hidden="true"><path d="m2 2 5.5 5L13 2"/></svg><select id="language"></select></label>
+      <button id="hdrOption" aria-expanded="false" aria-controls="hdrPanel">HDR</button>
       <button id="wideOption"><svg class="ink" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg><b></b></button>
       <button id="closeMenu"><svg class="ink" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 16 16m0-16-16 16"/></svg></button>
     </div>
+    <section id="hdrPanel" aria-labelledby="hdrTitle" hidden>
+      <div id="hdrControls">
+        <header><h2 id="hdrTitle">HDR</h2><button id="hdrBack"></button></header>
+        <div id="hdrModes">
+          <button data-hdr="auto"></button><button data-hdr="on"></button><button data-hdr="off"></button>
+        </div>
+        <p id="hdrStatus" role="status"></p>
+        <label for="hdrWhite"><span></span><output id="whiteValue"></output></label>
+        <input type="range" id="hdrWhite" min="65" max="150" step="5">
+        <label for="hdrPeak"><span></span><output id="peakValue"></output></label>
+        <input type="range" id="hdrPeak" min="2" max="12" step=".25">
+        <p id="hdrNote"></p>
+        <footer><button id="hdrDefaults"></button><button id="hdrPattern" aria-pressed="false"></button></footer>
+      </div>
+      <div id="hdrScale" hidden><div id="hdrSteps"></div><div id="hdrLabels"></div></div>
+    </section>
     <div class="leaf">
       <header>
         <div class="titleline"><svg class="crest" aria-hidden="true" viewBox="0 0 100 75"><use href="#seal"/></svg><span id="folio"></span><span id="modeName"></span></div>

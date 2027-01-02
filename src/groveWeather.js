@@ -53,6 +53,7 @@ export function branchWeather(){
     uHistory:{value:history},
     uSampleAge:{value:0}
   };
+  let rootV=0,twigV=0;
   let last=NaN,base=0,twig=0,leaf=0,advection=0,sampleTime=-1;
   function advance(t,dt=0,power=.55,weather) {
     const wet=weather?.wet??0,rain=weather?.rain??0,squall=weather?.squall??0;
@@ -67,22 +68,30 @@ export function branchWeather(){
     water.set(wet,rain,squall,unit(.79*rain+.41*wet+.18*squall*wet));
     // Only direct lighting loses contrast in cloud. The broad sky still
     // reflects in wet surfaces, including those in the shadow of the crown.
-    const key=(.145+.855*sun+.124*breaks)*(1-.65*cloud*cloud);
+    const key=(.11+.89*sun+.023*breaks)*(1-.65*cloud*cloud);
     beam.set(key*(1+.362*gold-.124*cloud+.067*breaks),
              key*(1-.062*gold-.017*cloud),key*(1-.457*gold+.173*cloud),gold);
-    skylight.set(1+.113*cloud-.117*gold+.36*flash,
-                 1+.22*cloud-.047*gold+.42*flash,1+.36*cloud+.17*gold+.63*flash,cloud);
+    skylight.set(.96-.127*cloud-.117*gold+.36*flash,
+                 .978-.046*cloud-.047*gold+.42*flash,1.0+.116*cloud+.17*gold+.63*flash,cloud);
     ray.set(weather?.sunX??-.73,weather?.sunY??.74,weather?.sunZ??-.31).normalize();
     reflect.set(.58+.37*gold+.18*breaks+.47*flash,.75+.076*gold+.145*breaks+.49*flash,
                 .97-.327*gold+.113*breaks+.61*flash);
     // Different time constants let a bough finish its stroke after the
     // passing gust, and allow the exposed tips to lead the heavier shaft.
     if(seek || power<=0) {
-      base=twig=leaf=power;
+      base=twig=leaf=power;rootV=twigV=0;
     }else {
       leaf+=(power-leaf)*(1-exp(-step*(19.3-4.8*wet)));
-      twig+=(leaf-twig)*(1-exp(-step*(7.6-1.84*wet)));
-      base+=(twig-base)*(1-exp(-step*(3.4-.82*wet)));
+      // Damped elastic return. Subdivide long input frames so the heavy
+      // wood keeps its phase when the renderer misses a refresh.
+      const steps=Math.ceil(step/.016);
+      for(let i=0;i<steps;i++){
+        const s=step/steps;
+        twigV+=s*((leaf-twig)*(232-48*wet)-17.1*twigV);
+        twig+=twigV*s;
+        rootV+=s*((twig-base)*(63-17*wet)-8.2*rootV);
+        base+=s*rootV;
+      }
     }
     const wide=.62*sin(1.76*t-.42)+.38*sin(2.81*t+1.3);
     const cross=.77*sin(1.17*t+.84)+.23*cos(3.1*t);

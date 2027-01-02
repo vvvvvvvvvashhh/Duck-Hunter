@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {profiles,markings} from './field-marks.js';
 
 const {sin,cos,sqrt,round,floor,min,max,abs}=Math;
 const clamp=x=>max(0,min(1,x));
@@ -169,7 +170,7 @@ function contourMap() {
 
 export function plumageUniforms(){
   return {
-    contourMap:{value:contourMap()},hen:{value:false},crossing:{value:0},
+    contourMap:{value:contourMap()},hen:{value:false},breed:{value:0},crossing:{value:0},
     vaneMap:{value:vaneStrip()},
     sun:{value:new THREE.Vector3(-.73,.74,-.31).normalize()},
     beam:{value:new THREE.Vector4(1.37,1.062,.762,1)},
@@ -179,6 +180,7 @@ export function plumageUniforms(){
 }
 export function setPlumage(u,state){
   u.hen.value=!!state.hen;
+  u.breed.value=state.kind??0;
   u.crossing.value=state.crossing??0;
   const w=state.weather;
   const gold=w?.gold??0, cloud=w?.overcast??0,flash=w?.flash??0;
@@ -193,9 +195,11 @@ export function setPlumage(u,state){
 }
 
 export const featherShape=`
+${profiles}
 uniform bool hen;
 uniform vec4 climate;
 void smoothDown(inout vec3 p){
+  profileShape(p);
   float x=p.x;
   if(hen){
     if(info.x>3.5 && info.x<4.5 && info.w>2.5 && info.w<3.5){
@@ -219,6 +223,7 @@ void smoothDown(inout vec3 p){
 `;
 
 export const plumageFunctions=`
+${markings}
 uniform bool hen;
 uniform float crossing;
 uniform vec4 climate;

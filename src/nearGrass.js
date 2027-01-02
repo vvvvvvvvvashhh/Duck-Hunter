@@ -1,3 +1,4 @@
+import {cinema} from './edition.js';
 import * as T from 'three';
 import {random,TAU} from './math.js';
 import {cloudFieldGLSL} from './cloudLight.js';
@@ -106,13 +107,20 @@ function plants(){
   tuft(.128,1.862,.934,0,10,.158);
   tuft(.244,1.572,.793,0,6,.066);
   tuft(.386,1.748,.767,0,5,.087);
-  tuft(.633,1.645,.762,0,5,.099);
+  tuft(cinema?.652:.633,1.645,cinema?.704:.762,0,5,.099);
   tuft(.752,1.787,.821,0,9,-.29);
   tuft(.928,1.573,.984,0,12,.136);
   tuft(1.021,1.941,1.074,.124,11,.217);
   // Beyond the frame, lean reveals neighbouring clumps.
   tuft(-.152,1.647,1.051,0,7,.19);
   tuft(1.163,1.82,.922,0,8,.194);
+  if(cinema){
+    // Two different distances, with a clear line through the centre.
+    tuft(.051,1.76,1.022,.163,5,.09);
+    tuft(.847,1.395,.948,.069,4,-.102);
+    tuft(.298,1.282,.812,0,4,-.172);
+    tuft(.716,1.349,.797,0,4,.122);
+  }
   const g=new T.BufferGeometry();
   for(const [key,data,width] of [['position',pos,3],['axil',base,4],['surface',surf,4],['pigment',colour,3]])
     g.setAttribute(key,new T.Float32BufferAttribute(data,width));
@@ -133,6 +141,10 @@ void main(){
   float scale=mix(.71,1.,smoothstep(.66,1.571,aspect));
   vec3 p=position;
   p.x*=scale;
+  // At the narrow edge of the worn run leave only shorter sedges in
+  // the clear sightline. Root positions and the outer stems stay fixed.
+  float verge=(1.-smoothstep(.445,.77,aspect))*(1.-smoothstep(.14,.43,abs(x)));
+  p.y-=.093*verge*t;
   float K=t*t;
   float phase=surface.w;
   float flow=1.912*time-2.58*x-2.11*d;
@@ -184,6 +196,15 @@ void main(){
   c*=mix(.281,1.,smoothstep(.43,1.01,normPos.y));
   c=mix(c,c*vec3(.751,.888,1.14),skyLight.x);
   c+=lightEvent.x*(.05+.76*folded)*vec3(.087,.12,.19);
+  ${cinema?`
+  float oat=1.-bladeOnly;
+  float fringe=pow(1.-abs(dot(eye,n)),2.);
+  float hot=pow(max(0.,dot(n,normalize(eye+l))),72.);
+  c+=sun*direct*folded*(oat*(.35+.43*fringe)+hot*(.96+1.3*wet));
+  float cover=smoothstep(.55,1.04,normPos.y+.086*blade.y);
+  c*=1.-.52*(1.-cover)*(1.-.77*skyLight.x)*(1.-.57*direct*folded);
+  c+=vec3(.031,.047,.039)*(.43+.57*folded)*mix(.162+.35*wet,1.,cover);
+  `:''}
   gl_FragColor=vec4(c,1.);
 }`;
 // Thin-lens gather in linear light. The prefilter contains premultiplied
@@ -237,6 +258,7 @@ export function createForeground(renderer,camera,uniforms){
     if(age>=0)v.z=Math.exp(-4.13*age)*Math.cos(11.2*age);
     const r=1/Math.max(1.02,1.721+camera.position.z)-1/Math.max(1.05,focus);
     span.z=Math.min(.021,.00046+Math.abs(r)*(.00811+.0131*Math.max(0,zoom-1))+.0013*shutter);
+    if(cinema)span.z=Math.min(.024,span.z*1.94+.0007);
     const rect=uniforms.frame.value;
     if(rect.y-.5*rect.w>.581){span.z=0;return}
     const clearAlpha=renderer.getClearAlpha();

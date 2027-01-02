@@ -10,10 +10,13 @@ const jitter=[[-.125,-.375],[.375,-.125],[-.375,.125],[.125,.375]];
 // yield exact binary fractions and sum to one, including coverage.
 const fine=[[1,3],[-7,-5],[5,-1],[-3,7],[3,-7],[-5,1],[7,5],[-1,-3]]
   .map(([x,y])=>[x/16,y/16]);
-const weights4=[45,83,83,45],weights8=[15,30,39,44,44,39,30,15];
-const moving=['glide','fall','bank','launch','alarm','call','dive'];
+const middle=[[1,5],[-5,-1],[3,-3],[-3,3],[5,1],[-1,-5]]
+  .map(([x,y])=>[x/12,y/12]);
+const weights={4:[45,83,83,45],6:[24,46,58,58,46,24],8:[15,30,39,44,44,39,30,15]};
+const moving=['glide','fall','bank','launch','alarm','call','dive','press','turnLead','rudder'];
 
-// A single color/depth tile is reused for all instants and both actors.
+// Reuse a single scratch atlas for the flock. Pack up to four complete
+// instants per resolve, without exceeding the full 1536² tile budget.
 // Only the premultiplied, depth-free integration survives for each bird.
 // Allocate in steps so changing wing spans don't resize the FBO each frame.
 function fit(target,w,h,hdr,depth){
@@ -32,15 +35,21 @@ function fit(target,w,h,hdr,depth){
 }
 function integrate(){
   const mesh=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
-    uniforms:{photo:{value:null},weight:{value:1}},
+    uniforms:{photo:{value:null},weight:{value:new T.Vector4()},pitch:{value:new T.Vector2()}},
     transparent:true,premultipliedAlpha:true,blending:T.AdditiveBlending,
     depthTest:false,depthWrite:false,toneMapped:false,
     vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader:`
       uniform sampler2D photo;
-      uniform float weight;
+      uniform vec4 weight;
+      uniform vec2 pitch;
       void main(){
-        gl_FragColor=texelFetch(photo,ivec2(gl_FragCoord.xy),0)*weight;
+        ivec2 p=ivec2(gl_FragCoord.xy),d=ivec2(pitch);
+        vec4 c=texelFetch(photo,p,0)*weight.x;
+        if(weight.y>0.)c+=texelFetch(photo,p+ivec2(d.x,0),0)*weight.y;
+        if(weight.z>0.)c+=texelFetch(photo,p+ivec2(0,d.y),0)*weight.z
+                           +texelFetch(photo,p+d,0)*weight.w;
+        gl_FragColor=c;
       }`
   }));
   mesh.frustumCulled=false;
@@ -100,16 +109,16 @@ export function createExposure(scene,camera,renderer,flight,hunt){
   function sight(a,out){
     out.set(265,52,0).applyMatrix4(a.group.children[0].material.uniforms.headFrame.value);
     if(a.state.hen)out.x-=7.2;
-    return out.multiplyScalar(a.state.hen?.000946:.001).applyQuaternion(a.group.quaternion)
+    return out.multiplyScalar(a.group.scale.x*(a.state.hen?.000946:.001)).applyQuaternion(a.group.quaternion)
       .add(a.group.position).project(camera);
   }
-  function pose(a,z,seconds,elapsed,phaseDelta){
+  function pose(a,z,seconds,elapsed,phaseDelta,measure=false){
     const f=seconds/elapsed,r=z.rotation;
     a.group.position.copy(z.pose).addScaledVector(velocity,f);
     a.group.rotation.set(r.x+turn.x*f,r.y+turn.y*f,r.z+turn.z*f,r.order);
     state.phase=a.state.phase+phaseDelta*f;
     for(const k of moving)state[k]=(a.state[k]??0)+delta[k]*f;
-    a.update(hunt.t+seconds,0,state);
+    a.update(hunt.t+seconds,0,state,measure);
     sight(a,now);
   }
   // Measure projected travel on the live skeleton at the two ends of the
@@ -117,10 +126,10 @@ export function createExposure(scene,camera,renderer,flight,hunt){
   function travel(a,z,dt,elapsed,phaseDelta,W,H){
     let span=0;
     for(const sign of [-1,1]){
-      pose(a,z,sign*dt*.5,elapsed,phaseDelta);
+      pose(a,z,sign*dt*.5,elapsed,phaseDelta,true);
       let j=0;
       for(const wing of a.wings)for(const v of wing){
-        point.copy(v).applyQuaternion(a.group.quaternion).add(a.group.position).project(camera);
+        point.copy(v).multiplyScalar(a.group.scale.x).applyQuaternion(a.group.quaternion).add(a.group.position).project(camera);
         point.x-=now.x;point.y-=now.y;
         const prev=tips[j++];
         if(sign<0)prev.copy(point);
@@ -134,7 +143,7 @@ export function createExposure(scene,camera,renderer,flight,hunt){
     const high=quality===2,ultra=quality===3;
     const limit=ultra?1536:Math.min(high?1728:1216,Math.max(352,Math.ceil(H*(high?.94:.859)/32)*32));
     const use=enabled&&quality!==1&&(ultra||dims.ss>=.82);
-    const mode=ultra?(dims.hdr?2:1):0;
+    const mode=ultra?(dims.hdr?2:1):dims.displayHDR?3:0;
     if(mode!==format){
       scratch?.dispose();scratch=null;
       if(resolve)resolve.material.uniforms.photo.value=null;
@@ -148,6 +157,7 @@ export function createExposure(scene,camera,renderer,flight,hunt){
     const prior=renderer.getClearColor(clearColor);
     const auto=renderer.autoClear;
     samples=passes=0;
+    const display=H/(dims.outH||H);
     for(const b of hunt.birds){
       const a=flight.birds[b.slot],z=zones[b.slot];
       const {group}=a;
@@ -159,7 +169,7 @@ export function createExposure(scene,camera,renderer,flight,hunt){
       z.saved.copy(group.position);z.phase=b.phase;z.time=hunt.t;
       if(ultra){
         const r=z.rotation.copy(group.rotation),prev=z.lastRotation;
-        turn.set(r.x-prev.x,r.y-prev.y,r.z-prev.z);
+        turn.set(r.x-prev.x,Math.atan2(Math.sin(r.y-prev.y),Math.cos(r.y-prev.y)),r.z-prev.z);
         prev.copy(r);
         for(const k of moving){
           const value=a.state[k]??0;
@@ -171,16 +181,8 @@ export function createExposure(scene,camera,renderer,flight,hunt){
       const p=coords.copy(group.position).project(camera);
       const pixelsPerM=H*camera.projectionMatrix.elements[5]*.5/a.capsules[0][2].depth;
       let exposure=(high?.00472:.00404)*Math.sqrt(rate)*Math.min(1,590/Math.max(498,pixelsPerM));
-      let move=pixelsPerM*(Math.abs(phaseDelta)*.49*(1-b.glide)*(1-b.fall)+velocity.length())*exposure/elapsed;
+      let move=pixelsPerM*(Math.abs(phaseDelta)*.49*group.scale.x*(1-b.glide)*(1-b.fall)+velocity.length())*exposure/elapsed;
       if((!ultra&&move<1.14)||Math.abs(p.x)>1+pixelsPerM/W||Math.abs(p.y)>1+pixelsPerM/H)continue;
-      if(!ultra&&(!z.target||z.target.width!==2*limit)){
-        z.target?.dispose();
-        z.target=new T.WebGLRenderTarget(2*limit,2*limit,{
-          colorSpace:T.SRGBColorSpace,depthBuffer:true,generateMipmaps:false,
-          minFilter:T.LinearFilter,magFilter:T.LinearFilter
-        });
-        z.u.tiles.value=z.target.texture;
-      }
       // Crop to the three live body paths in image space. A square
       // surrounding the entire possible wingspan would downsample the
       // eyes and bill even on a tightly framed gliding bird.
@@ -196,6 +198,26 @@ export function createExposure(scene,camera,renderer,flight,hunt){
       if(x2<=x1||y2<=y1)continue;
       const coverX=x2-x1,coverY=y2-y1;
       const tileX=Math.min(limit,coverX),tileY=Math.min(limit,coverY);
+      // The four quadrants only need to hold the projected rectangle of
+      // THIS bird. Grow in coarse steps and reuse the capacity between
+      // waves. Do not reserve three full-screen atlases for a small flock.
+      let strideX=limit,strideY=limit;
+      if(!ultra){
+        const padded=n=>Math.min(limit,Math.max(384,Math.ceil(n*1.24/128)*128));
+        const oldX=z.target?.width/2||0,oldY=z.target?.height/2||0;
+        strideX=oldX>=tileX?oldX:padded(tileX);
+        strideY=oldY>=tileY?oldY:padded(tileY);
+        if(!z.target){
+          z.target=new T.WebGLRenderTarget(strideX*2,strideY*2,{
+            colorSpace:dims.displayHDR?T.LinearSRGBColorSpace:T.SRGBColorSpace,
+            type:dims.displayHDR?T.HalfFloatType:T.UnsignedByteType,depthBuffer:true,generateMipmaps:false,
+            minFilter:T.LinearFilter,magFilter:T.LinearFilter
+          });
+          z.u.tiles.value=z.target.texture;
+        }else if(strideX!==oldX||strideY!==oldY){
+          z.target.setSize(2*strideX,2*strideY);
+        }
+      }
       const sizeX=coverX/W,sizeY=coverY/H;
       const centerX=(x1+x2)/W-1,centerY=(y1+y2)/H-1;
       z.u.bounds.value.set(centerX,centerY,sizeX,sizeY);
@@ -206,9 +228,12 @@ export function createExposure(scene,camera,renderer,flight,hunt){
       renderer.setClearColor(0,0);
       renderer.autoClear=false;
       Object.assign(state,a.state);
+      const pack=tileX<=768&&tileY<=768?4:1;
       if(ultra){
         resolve??=integrate();
-        scratch=fit(scratch,tileX,tileY,dims.hdr,true);
+        const side=pack===4?2:1;
+        scratch=fit(scratch,tileX*side,tileY*side,dims.hdr,true);
+        resolve.material.uniforms.pitch.value.set(tileX,tileY);
         z.target=fit(z.target,tileX,tileY,dims.hdr,false);
         z.u.tiles.value=z.target.texture;
         z.u.fill.value.set(tileX/z.target.width,tileY/z.target.height);
@@ -216,16 +241,22 @@ export function createExposure(scene,camera,renderer,flight,hunt){
         sight(a,eye);
         exposure=.0048*Math.sqrt(rate);
         move=travel(a,z,exposure,elapsed,phaseDelta,W,H);
-        z.fast=move>(z.fast?2.7:3.6);
+        // Choose the shutter rate in displayed pixels, after spatial
+        // supersampling. A gliding far bird needs fewer time samples.
+        const travelPx=move/display;
+        // The same shutter interval is integrated on all three paths.
+        // Change only the quadrature order, with hysteresis on reversals.
+        z.fast=travelPx>(z.fast?6.45:7.55);
+        z.brisk=travelPx>(z.brisk?3.24:4.24);
         // Keep the intervals between moving primaries small even at 6x zoom.
-        const span=Math.min(15,Math.max(9,13*H/(dims.outH||H)));
+        const span=Math.min(15,Math.max(9,13*display));
         exposure*=Math.min(1,span/Math.max(.001,move));
       }else{
-        z.u.fill.value.set(tileX/limit,tileY/limit);
+        z.u.fill.value.set(tileX/strideX,tileY/strideY);
         renderer.setRenderTarget(z.target);
         renderer.setScissorTest(true);
       }
-      const offsets=ultra&&z.fast?fine:jitter,count=offsets.length;
+      const offsets=ultra?(z.fast?fine:z.brisk?middle:jitter):jitter,count=offsets.length;
       samples=Math.max(samples,count);passes+=count;
       for(let i=0;i<count;i++){
         const seconds=((i+.5)/count-.5)*exposure;
@@ -235,27 +266,33 @@ export function createExposure(scene,camera,renderer,flight,hunt){
           const dx=now.x-eye.x,dy=now.y-eye.y;
           const track=1-Math.min(.18,.75/Math.max(.001,Math.hypot(dx*W,dy*H)));
           cx+=track*dx;cy+=track*dy;
-          renderer.setRenderTarget(scratch);
+          const tile=i%pack;
+          if(tile===0){
+            renderer.setRenderTarget(scratch);
+            renderer.clear();
+          }
+          renderer.setViewport((tile&1)*tileX,(tile>>1)*tileY,tileX,tileY);
         }else{
           const fraction=seconds/elapsed;
           group.position.copy(z.pose).addScaledVector(velocity,fraction);
           state.phase=b.phase+phaseDelta*fraction;
-          a.update(hunt.t+seconds,0,state);
-          const x=(i%2)*limit,y=(i>>1)*limit;
+          a.update(hunt.t+seconds,0,state,false);
+          const x=(i%2)*strideX,y=(i>>1)*strideY;
           renderer.setViewport(x,y,tileX,tileY);
-          renderer.setScissor(x,y,Math.min(tileX+1,limit),Math.min(tileY+1,limit));
+          renderer.setScissor(x,y,Math.min(tileX+1,strideX),Math.min(tileY+1,strideY));
         }
         adjust.set(1/sizeX,0,0,-cx/sizeX+2*offsets[i][0]/tileX,
           0,1/sizeY,0,-cy/sizeY+2*offsets[i][1]/tileY,
           0,0,1,0, 0,0,0,1);
         cam.projectionMatrix.multiplyMatrices(adjust,camera.projectionMatrix);
         cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
-        renderer.clear();
+        if(!ultra)renderer.clear();
         renderer.render(group,cam);
-        if(ultra){
+        if(ultra&&((i+1)%pack===0||i===count-1)){
           renderer.setRenderTarget(z.target);
-          if(!i)renderer.clear(true,false,false);
-          resolve.material.uniforms.weight.value=(z.fast?weights8:weights4)[i]/256;
+          if(i<pack)renderer.clear(true,false,false);
+          const j=i-i%pack,w=weights[count];
+          resolve.material.uniforms.weight.value.set(w[j],j<i?w[j+1]:0,j+2<=i?w[j+2]:0,j+3<=i?w[j+3]:0).multiplyScalar(1/256);
           renderer.render(resolve,cam);
         }
       }

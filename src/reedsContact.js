@@ -75,7 +75,14 @@ export const contactShader=/* glsl */`
     vec2 h=p.y-vec2(uRoute.w,uBill.y-shape.z)-offset*offset*vec2(.121,.213);
     vec2 touch=1.-smoothstep(vec2(.69),vec2(1.34),abs(offset));
     vec2 fore=smoothstep(vec2(-.082,uBill.z-.198),vec2(.122,uBill.z-.016),vec2(p.z));
-    return fore*(1.-smoothstep(1.23,1.73,p.z))*touch*max(h,vec2(0.));
+    vec2 impact=fore*touch*max(h,vec2(0.));
+    if(uSecondBill.w>.001){
+      float other=(p.x-uSecondBill.x+shape.x)*shape.y;
+      float dy=p.y-uSecondBill.y+shape.z-other*other*.201;
+      float overlap=smoothstep(uSecondBill.z-.198,uSecondBill.z-.016,p.z)*(1.-smoothstep(.69,1.34,abs(other)));
+      impact.y=max(impact.y,dy*overlap*uSecondBill.w);
+    }
+    return (1.-smoothstep(1.23,1.73,p.z))*impact;
   }
 
   vec3 drape(float seed,float s,vec2 root,vec2 lean,vec2 body,float angle,float base){
@@ -95,7 +102,10 @@ export const contactShader=/* glsl */`
     force*=vec2(uDog.z,uRoute.y);
     float dip=max(force.x,1.199*force.y);
     float where=force.y/(force.x+force.y+.017);
-    float radial=.33*base+.41*a.x+.26*b.x-uBird.x*where*uBill.x;
+    float radial=.33*base+.41*a.x+.26*b.x;
+    float tipX=uBird.x*uBill.x;
+    if(uSecondBill.w>.001&&abs(radial-uSecondBill.x)<abs(radial-tipX))tipX=uSecondBill.x;
+    radial-=where*tipX;
     float away=radial*inversesqrt(.0049+radial*radial);
     float t=s/max(.53,top.w);
     float stiff=.351-.184*where;
@@ -124,19 +134,22 @@ export const contactShader=/* glsl */`
   // A brief gust can swing a blade through the gap between two samples.
   // Ease it around the underside of the bill along the surface normal.
   // The tangent term keeps high, slanted ends instead of a vertical cut.
-  vec3 brushBill(vec3 p,float angle,float seed,vec2 root){
+  vec3 brushTip(vec3 p,float angle,float seed,vec2 root,vec3 tip){
     float cs=inversesqrt(1.+angle*angle);
     float dz=p.z-uDog.y;
     float ahead=(dz+angle*(p.x-uDog.x))*cs;
     float k=(p.z-cameraPosition.z)/(uDog.y-cameraPosition.z);
-    float x=(p.x-uDog.x-dz*angle)*cs-uBird.x*uBill.x*k;
-    float y=p.y-mix(cameraPosition.y,uBill.y,k);
+    float x=(p.x-uDog.x-dz*angle)*cs-tip.x*k;
+    float y=p.y-mix(cameraPosition.y,tip.y,k);
     float tangent=clamp(1.41*(p.x-root.x)+.41*(seed-.5),-.417,.417);
     float slope=(15.4+8.6*seed)*x;
     float g=slope+tangent;
     float overlap=max(0.,y-x*(.5*slope+tangent)+.044+.026*seed);
     float slide=overlap*overlap/((overlap+.039)*(1.+g*g));
-    slide*=uRoute.y*smoothstep(uBill.z-.126,uBill.z-.013,ahead)*(1.-smoothstep(1.26,1.71,ahead));
+    slide*=uRoute.y*smoothstep(tip.z-.126,tip.z-.013,ahead)*(1.-smoothstep(1.26,1.71,ahead));
     return vec3(g,-1.,.23)*slide;
+  }
+  vec3 brushBill(vec3 p,float angle,float seed,vec2 root){
+    return brushTip(p,angle,seed,root,vec3(uBird.x*uBill.x,uBill.yz));
   }
 `;

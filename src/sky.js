@@ -4,41 +4,37 @@ import {bakeClouds} from './skyVolume.js';
 import {weatherUniforms,weatherValues,spectrumTexture} from './skyWeather.js';
 import {weatherSky} from './skyAtmosphere.js';
 import {boltTexture} from './skyLightning.js';
-import {convection} from './skyConvection.js';
-import {createCloudDepth} from './skyDepth.js';
+import {createSkyMarch} from './skylight.js';
 
-// Resolve the current view-ray integrals and their wider scattering mips.
 const skySource=/*glsl*/`
 varying vec3 worldDir;
-uniform sampler2D clouds,noiseMap;
-uniform float time;
-vec2 atlas(vec2 p){return vec2(.5+atan(p.x/.63)/2.18,p.y/.205);}
-vec2 turbulence(vec2 p){
-  vec2 f=fract(p);
-  return texture2D(noiseMap,(floor(p)+f*f*(3.-2.*f)+.5)/256.).rg-.5;
-}
-${convection}
+varying vec4 clip;
+uniform sampler2D radiance;
 ${weatherSky}
 void main(){
   vec3 d=normalize(worldDir);
   float h=max(d.y,0.);
-  vec2 slope=d.xy/max(-d.z,.32);
-  // Slant transmittance through the moist boundary layer. Aerosols near
-  // the ground desaturate the horizon and brighten the sunward sky.
-  float air=exp(-4.34*pow(h,.976));
-  vec3 c=mix(vec3(.016,.379,.617),vec3(.561,.793,.839),air);
-  float mu=dot(d,-antiSolar);
-  float phase=inversesqrt(max(.083,1.49-1.4*mu));
-  c+=vec3(.024,.021,.014)*phase*phase*phase;
-  c+=vec3(.101,.046,.015)*exp(-31.*h);
-  // Clean zenith. Save the moving fine detail for the bank itself.
-  float haze,aureole;
-  vec4 bank=stratify(slope,wxLight.z,haze,aureole);
-  c=mix(c,vec3(.991,.924,.831),haze*.115);
-  c=daylight(c,bank);
-  c+=vec3(.158,.117,.081)*aureole;
-  if(wxAir.x+wxAir.y+wxFront.x+wxLight.y+wxLight.z>.001)c=developSky(c,d,slope,bank,haze,aureole);
-  gl_FragColor=vec4(pow(max((c+.055)/1.055,vec3(.0)),vec3(2.4)),1.);
+  float toward=max(.0,dot(d,-antiSolar));
+  float rain=wxAir.x,late=wxLight.z;
+  float height=exp(-5.5*pow(h+.00001,.96));
+  vec3 zenith=vec3(.011,.205,.39),horizon=vec3(.202,.545,.666);
+  vec3 c=mix(zenith,horizon,height);
+  c+=vec3(.09,.064,.044)*exp(-36.*h);
+  c+=vec3(.28,.181,.098)*pow(toward,6.);
+  c=mix(c,mix(vec3(.061,.12,.197),vec3(.235,.332,.39),height),rain*.935);
+  vec3 dusk=mix(vec3(.073,.097,.182),vec3(.981,.329,.104),exp(-5.*h));
+  dusk+=vec3(.58,.19,.078)*pow(toward,4.);
+  dusk+=vec3(.29,.149,.11)*exp(-16.*h);
+  c=mix(c,dusk,late);
+  vec4 bank=texture2D(radiance,clip.xy/clip.w*.5+.5);
+  c=c*(1.-bank.a)+bank.rgb;
+  if(wxLight.y+wxThunder.x>.0001){
+    vec3 gamma=pow(max(c,vec3(.0001)),vec3(1./2.2));
+    if(wxLight.y>.001)gamma=bow(gamma,d,.56*wxFront.x,bank.a);
+    if(wxThunder.x>.001&&d.z<-.3)gamma=illuminate(gamma,d.xy/-d.z,bank,wxAir.y);
+    c=pow(max(gamma,vec3(.0)),vec3(2.2));
+  }
+  gl_FragColor=vec4(c,1.);
   #include <colorspace_fragment>
 }`;
 
@@ -54,24 +50,23 @@ function noiseTexture(){
 export function makeSky(renderer){
   const tile=noiseTexture(),pass=bakeClouds(renderer,tile);
   const bolt=boltTexture();
-  const u={...weatherUniforms(),noiseMap:{value:tile},clouds:{value:pass.fair},
-    storm:{value:pass.storm},veils:{value:pass.veils},spectrum:{value:spectrumTexture()},
+  const u={...weatherUniforms(),noiseMap:{value:tile},radiance:{value:null},veils:{value:pass.veils},spectrum:{value:spectrumTexture()},
     forks:{value:bolt.texture},strike:{value:new T.Vector4()},leaderChannel:{value:new T.Vector4()},
     emitter:{value:new T.Vector2()},time:{value:0},
     antiSolar:{value:new T.Vector3(.73,-.74,.31).normalize()}};
   const mesh=new T.Mesh(new T.SphereGeometry(248,40,22),new T.ShaderMaterial({
     uniforms:u,depthWrite:false,side:T.BackSide,
-    vertexShader:`varying vec3 worldDir;void main(){
+    vertexShader:`varying vec3 worldDir;varying vec4 clip;void main(){
       worldDir=position;
       gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*position,1.);
-      gl_Position.z=gl_Position.w;
+      gl_Position.z=gl_Position.w;clip=gl_Position;
     }`,fragmentShader:skySource
   }));
   mesh.name='Prairie weather';
   mesh.renderOrder=200;
   mesh.frustumCulled=false;
-  const depth=createCloudDepth(renderer,pass,u);
-  return {mesh,masses:pass,project:depth.project,update(t,weather){
+  const project=createSkyMarch(renderer,pass.shape,pass.volume,u);
+  return {mesh,masses:pass,project,cloudDepth:u.cloudDepth.value,update(t,weather){
     u.time.value=t;weatherValues(u,weather,t);
     u.antiSolar.value.set(-(weather?.sunX??-.73),-(weather?.sunY??.74),-(weather?.sunZ??-.31)).normalize();
     if(weather?.flash>.0001){

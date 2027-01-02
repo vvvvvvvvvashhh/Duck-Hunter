@@ -15,7 +15,7 @@ const amplitude=[.984,1.098,1.186,1.258];
 const lag=[-.143,.094,.412,.743];
 const offset=[.125,.138,.043,-.058];
 const sweep=[.266,-.234,.527,.712];
-const soar=[.064,.018,-.063,-.038];
+const soar=[.108,.068,-.091,-.168];
 const tuck=[.53,.26,.79,1.16];
 const droop=[.68,.99,.62,.26];
 const chord=[[-27,46,58],[-16,49,149],[5,44,254],[4,41,345],[15,33,451]];
@@ -40,10 +40,10 @@ function sampleWing(points,rig,base,s,scratch,flow) {
 }
 
 function poseWing(rig,base,s,flow,m) {
-  const outer=-m.bank*s;
+  const outer=-(m.bank+.94*m.press)*s;
   const inside=max(0,-outer),outboard=max(0,outer);
   const breeze=m.wind*(.021*sin(7.37*m.t+m.seed+s*.57)+.016*sin(4.46*m.t+s*2));
-  const asym=outer*.087+(.033+.054*m.alarm)*s*sin(m.t*5.8+m.seed)+breeze;
+  const asym=outer*.111+(.033+.054*m.alarm)*s*sin(m.t*5.8+m.seed)+breeze;
   const phase=m.phase+asym;
   const recovery=smooth(-.23,.948,-sin(phase+.238));
   const pressure=sin(phase-.391)+.137*sin(2*phase-.55);
@@ -68,14 +68,17 @@ function poseWing(rig,base,s,flow,m) {
     const time=q+.124*(1-cos(q))+.076*sin(q)-.042*sin(2*q);
     const stroke=offset[i]+amplitude[i]*strength*cos(time)+m.launch*.053+
       recovery*(.126-.214*f)+outer*(.023+.048*f);
-    const glide=soar[i]+breeze*(.37+f)+outer*(.037+.057*f)+.036*fatigue*f-.052*m.wet*f+
+    // Lift migrates outwards when a gust unloads the wrist. On the
+    // fixed-wing part of a pass the hand still trims the bank.
+    const trim=.089*sin(7.8*m.t+.91*s+m.seed-1.53*f)+.064*sin(12.16*m.t+2.6*s-.94*f);
+    const glide=soar[i]+breeze*(.52+f)+outer*(.034+.089*f)+(.056*fatigue+trim)*f-.052*m.wet*f+
       m.alarm*(.129-.071*f)-.097*m.dive*f;
     const flutter=(.082+.079*f)*sin(m.t*(first?13.4:16.3)+m.seed+s-f*1.81);
     const tipped=droop[i]+roll+flutter+trail*(first?-.33:.37)*(1-f*.27);
     const angle=limit(mix(mix(stroke,glide,m.glide),tipped,lost),1.475);
     const fold=drive*(sweep[i]*recovery-.098*sin(q))*(1+.118*m.launch+.14*inside);
     const reach=m.dive*(.127+.322*f)-.091*m.launch*(1-drive*recovery)+
-      inside*(.038+.161*f)-outboard*(.037+.061*f);
+      inside*(.063+.214*f)-outboard*(.037+.061*f);
     const back=mix(fold+reach,tuck[i]+.052*flutter+.145*trail,lost);
     const pitch=drive*(-(.075+.286*f)*sin(q-.167)+recovery*.086*f)+
       breeze*.73-.136*m.launch*f+.103*m.dive-.074*outer;
@@ -147,7 +150,7 @@ export function flightPose(seed) {
     frame.setPosition(origin.sub(scratch.applyMatrix4(frame)));
   }
 
-  function update(group,t,dt,state,sun) {
+  function update(group,t,dt,state,sun,measure) {
     // A shutter can ask for several samples inside one time step. All key
     // poses are functions of time, without timers advanced by the renderer.
     const reuse=dt===0&&abs(m.t-t)<.025;
@@ -163,6 +166,7 @@ export function flightPose(seed) {
     localSun.copy(sun).applyQuaternion(inverse);
     const bank=Math.atan2(up.z,max(.12,up.y));
     m.bank=limit(state.bank??-bank);
+    m.press=(state.press??0)*(1-m.fall);
     m.launch=clamp(state.launch??(reuse?m.launch:0));
     m.call=clamp(state.call??(reuse?m.call:0));
     m.alarm=clamp(state.alarm??(reuse?m.alarm:0));
@@ -174,9 +178,11 @@ export function flightPose(seed) {
     const impact=sin(fall*Math.PI);
     wingLift.x=poseWing(rig,0,-1,flow[0],m);
     wingLift.y=poseWing(rig,4,1,flow[1],m);
-    sampleWing(wings[0],rig,0,-1,scratch,flow[0]);
-    sampleWing(wings[1],rig,4,1,scratch,flow[1]);
-    if(state.hen)for(const row of wings)for(const point of row)point.multiplyScalar(.946);
+    if(measure){
+      sampleWing(wings[0],rig,0,-1,scratch,flow[0]);
+      sampleWing(wings[1],rig,4,1,scratch,flow[1]);
+      if(state.hen)for(const row of wings)for(const point of row)point.multiplyScalar(.946);
+    }
     poseLeg(legs[0],-1,m);
     poseLeg(legs[1],1,m);
 
@@ -194,9 +200,10 @@ export function flightPose(seed) {
     const shield=rain*(.066+.019*sin(t*6.1+seed));
     // A turn redirects the gaze first. The neck follows only partway, and
     // the bill remains near the horizon when the shoulders bank steeply.
-    const yaw=.119*scan-.153*m.bank+peek+.035*m.hen*sin(3.17*t+seed)+.083*flick;
+    const yaw=.078*scan-.061*m.bank+(state.turnLead??0)*.58+peek+.035*m.hen*sin(3.17*t+seed)+.083*flick;
     const brace=.104*note+.148*alarm+.077*launch-.114*dive-.021*beat+.017*m.hen-.54*shield;
-    const neck=brace+.016*slip-.012*stroke;
+    const climbing=Math.asin(Math.min(1,Math.max(-1,up.x)));
+    const neck=brace+.016*slip-.012*stroke-.21*climbing*flying;
     const drooping=-.38*up.y-.082*up.x;
     const collapse=.28*impact*m.lead;
     at(neckFrame,null,126,21,.38*bank*flying,
@@ -217,7 +224,7 @@ export function flightPose(seed) {
       .011*drive*cos(phase-.91)+.014*note+.003*sin(t*4.2+seed),
       .012*stroke*m.bank+.0045*slip);
     at(tailFrame,null,-119,-6,
-      .32*bank*flying+.046*slip,-.094*m.bank*flying+.044*slip,
+      .32*bank*flying+.046*slip,((state.rudder??0)-.032*m.bank)*flying+.034*slip,
       -.074*drive*sin(phase-.78)+.151*launch-.14*dive+.114*alarm+.095*fall*sin(13*t+seed)+.031*m.wet);
     flex.set(1.92*stroke+1.67*slip,2.44*m.wind*sin(t*22+seed),1.67*sin(t*6+seed));
     motion.set(1.54*sin(t*12+seed),limit(-.118*drive+.209*launch+.164*alarm-.203*dive+.14*fall-.076*m.wet-.053*m.hen+.147*abs(m.bank)*flying,.33),

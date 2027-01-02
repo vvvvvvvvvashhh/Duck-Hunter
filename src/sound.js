@@ -1519,7 +1519,7 @@ export function createSound() {
     }, 365);
   }
 
-  function play(name, pan = 0, gain = 1) {
+  function play(name, pan = 0, gain = 1, pitch = 1) {
     if (!master || muted || paused || !bank[name] || !(gain > 0)) return;
     if (active.size >= 32 && (name === 'flutter' || name === 'pant' || name === 'buzz' || name === 'butterfly')) return;
     const now = ctx.currentTime;
@@ -1554,7 +1554,7 @@ export function createSound() {
       p.pan.linearRampToValueAtTime(-side * .41, now + 1.54);
     }
     src.buffer = take(name);
-    src.playbackRate.value = 1 + random[name]() * TAKES[name][1];
+    src.playbackRate.value = pitch * (1 + random[name]() * TAKES[name][1]);
     vol.gain.value = Math.min(2.5, gain);
     const natural = name === 'bird' || name === 'cricket' || name === 'dusk' || name === 'marginBird';
     const mechanism = name === 'open' || name === 'shell' || name === 'close';

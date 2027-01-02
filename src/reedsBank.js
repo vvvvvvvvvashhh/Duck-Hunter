@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {bell,clamp} from './math.js';
-import {reedSite as bed,nearSoil} from './reedsSoil.js';
+import {reedSite as bed,nearSoil,trackAt} from './reedsSoil.js';
 import {upland} from './fieldSlope.js';
 
 // Mounds in the bank are physical, so the stem bases stay buried when the
@@ -39,12 +39,14 @@ export const courses=[
   [3.451,.118,.843,.031, 9,-.053,.86,1],
   [3.557,.198,.653,.019, 7,.167,.93,2],
   [3.175,.163,.754,.022, 8,-.051,1.3,3],
-  [3.001,.172,.737,.028, 8,.117,1.12,1]
+  [3.001,.172,.737,.028, 8,.117,1.12,1],
+  // The lower meadow around the blind has its own short, fine leaves.
+  [3.324,.057,.155,.011,6,-.087,.973,4],
+  [3.831,.068,.223,.014,6,-.162,.761,4]
 ];
 
-// Opposing fans emerge from the two edges of the hollow. Their older,
-// longer blades cross in front of the chest at different depths. Leave
-// a space in the middle so we can see the spread of stems underneath.
+// Independent remnants of a track. A few old stems point along the path,
+// the emerging blades either side are free to move with the dog.
 // Root x, depth, length, blade count, direction, start of bend, width,
 // optional fraction pressed down and age. Each fan spans a different arc.
 export const fansByCourse={
@@ -59,25 +61,16 @@ export const fansByCourse={
   [-.294,5.021,.334,4,-.19,.083,.021,.988,.831],
 ],
 12:[
-  [-.357,3.638,.972,8,.09,.474,.031],
-  [-.242,3.561,.907,6,.14,.421,.038],
-  [-.141,3.308,.897,5,-.36,.417,.032],
-  [ .207,3.584,.847,7,2.93,.488,.033],
-  [ .327,3.483,.973,8,3.25,.495,.041],
-  [ .439,3.663,1.02,8,3.21,.548,.038],
-  [ .125,3.194,.897,5,3.09,.426,.027],
-  [-.454,3.797,.923,6,.43,.513,.029],
-  [-.303,3.724,.812,5,-.174,.53,.026],
-  // Older, flattened leaves cover the floor below the dog's resting
-  // position, visible from the low viewpoint with the HUD hidden.
-  [-.188,3.137,.654,7,.15,.255,.036],
-  [ .159,3.283,.621,6,3.224,.237,.039],
-  // A loose pair of upright tufts behind the fallen stalks. Their outer
-  // leaves catch against the shoulder, with gaps between their tips.
-  [-.396,3.681,.924,6,.28,.548,.022,.67,-.083],
-  [-.355,3.57,.793,4,-.53,.418,.017,.48,.129],
-  [-.203,3.59,.761,6,3.256,.372,.024,.85,-.108],
-  [-.113,3.625,.684,4,-.371,.411,.017,.72,.094],
+  [-.305,3.765,.663,4,1.81,.406,.018,.47,.083],
+  [-.254,3.647,.631,4,2.24,.319,.017,.23,.15],
+  [ .148,3.418,.552,4,.56,.287,.021,.33,.32],
+  [ .312,3.64,.771,7,-.14,.505,.016,.19,-.06],
+  [ .346,3.772,.876,5,.26,.53,.019,.1,-.26],
+  [ .047,3.219,.643,5,-1.271,.216,.013,.29,.18],
+  [ .157,3.432,.701,5,2.23,.59,.018,.41,.11],
+  [-.191,3.527,.764,4,.54,.59,.022,.29,-.054],
+  [-.064,3.433,.598,5,.26,.39,.017,.46,.144],
+  [-.182,3.507,.659,4,.241,.419,.011,.23,-.15]
 ],
 9:[
   // Broken heads of old grass along the trail, with alternating tall
@@ -99,22 +92,25 @@ export function plantsAt(x,z,index,scatter){
   const b=bed(x,-z);
   const {seat,rut,folded,bank,soil,lip,pocket,back,line,drift,waves,trough}=b;
   const rootY=z< -4.93 ? upland(x,-z):soil;
-  const laid=index===12||index===15;
+  const laid=index===15;
   const close=index>=11||index<2;
   const trampled=clamp(1.19*rut+.514*seat+.318*folded+.39*pocket+.243*trough);
   const mass=clamp(.578+.44*drift+.346*waves+.414*lip-.55*trampled);
   const opening=bell(x,-.411,.187)*bell(z,-3.86,.67);
-  const tap=laid?1.:clamp(trampled+opening*.44);
+  const tap=laid?.67:clamp(trampled*.58+opening*.29+.12*waves);
+  const strip=bell(x,-.11-.24*(z+3.64),.19)*bell(z,-3.57,.45);
   const low=laid ? -.024+.057*lip : bank*(close ? .72:1.)-.149*pocket-.106*opening;
-  const growth=low+.026*waves+.027*(scatter-.5)-.026*back;
+  const wornRun=trackAt(x,-z);
+  const ridge=bell(x,-.148,.236)*bell(z,-3.56,.26)+.91*bell(x,.243,.216)*bell(z,-3.881,.276);
+  const growth=low+.026*waves+.027*(scatter-.5)-.026*back-.182*wornRun+.071*ridge;
   const tone=.12*drift+.092*waves+.104*back-.108*lip-.15*seat;
   const lean=.164*waves+.09*drift+.083*lip;
   const worn=.218*rut+.062*waves+.056*(1.-back);
   const fan=rut>.15 ? 1.16+.17*waves : x>0 ? 2.68+.32*drift:.346+.23*drift;
   return {
-    buried:rootY-.026, length:growth-.774*(rootY-soil), tone,lean,worn,fan,laid:tap,
-    blades:(laid ? .94:.641)+.386*mass-.135*rut,
-    sparse:!laid&&(index===0||-z>4.44||index===13)&&scatter<.068+.221*(1.-mass)+.18*rut,
+    wornRun,buried:rootY-.026, length:growth-.774*(rootY-soil)-.042*strip, tone,lean,worn,fan,laid:clamp(tap+.37*wornRun),
+    blades:(laid?.69:.721)+.32*mass-.135*rut-.25*strip,
+    sparse:(strip>.53&&scatter<.46)||!laid&&(index===0||-z>4.44||index===13)&&scatter<.068+.221*(1.-mass)+.18*rut,
     trail:Math.abs(x-line)<.357&&z< -4.35,
     sprout:close&&Math.abs(x)>.497&&trampled<.26
   };

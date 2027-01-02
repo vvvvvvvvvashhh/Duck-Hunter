@@ -36,7 +36,12 @@ export function distanceTrees(uniforms){
     const lean=height*.145*(r()-.33);
     const l=height>1.85;
     const fine=d<93;
-    const trunk=kind===1?.432:kind===2?.261:.141;
+    const trunk=kind===1?.372:kind===2?.328:.141;
+    // Broad crowns fork low. The exposed fork holds a wind-pruned west
+    // arm, a leader and a longer, sagging leeward branch at three depths.
+    const fork=kind===2?(cx<0?
+      [[-.34,.813,.04,1.04],[-1.04,.624,.17,.75],[.24,.728,-.12,.87],[.92,.519,.24,.74]]:
+      [[-.11,.87,.05,1.03],[-.994,.582,.35,.754],[.67,.771,-.31,.87],[1.29,.546,.15,.591]]):null;
     contact(cx,d,width,height);
     function v(x,y,z,tone,wood=0,nx=0,ny=0,nz=0){
       return vertex(cx+x+lean*y,cy+height*y,cz+z,y*y*height,warm,tone,wood,nx,ny,nz);
@@ -57,7 +62,10 @@ export function distanceTrees(uniforms){
       const c=v(p-rad*.63,h,.02,.813,1),e=v(p+rad*.61,h,.03,.68,1);
       index.push(a,b,c,b,c,e);
       for(let j=0;j<(fine?6:2);j++){
-        const t=v(s*width*(.234+.525*r()),.51+.223*r(),(.321-r())*width,.925,1);
+        const shoulder=s*width*(.234+.525*r()),rise=.51+.223*r(),reach=(.321-r())*width;
+        const limb=fork?.[(s===1?2:0)+j%2];
+        const t=limb?v(limb[0]*width+.37*(shoulder-s*.54*width),limb[1]+.47*(rise-.63),limb[2]*width+.61*reach,.91,1):
+          v(shoulder,rise,reach,.925,1);
         index.push(c,e,t);
       }
     }
@@ -67,11 +75,22 @@ export function distanceTrees(uniforms){
     const n=fine?7:5;
     for(let j=0;j<count;j++){
       const a=TAU*(j*.619+.076*r()),radial=j===0?0:Math.sqrt(r());
-      const dx=.816*width*radial*Math.cos(a),dz=.689*width*radial*Math.sin(a);
+      let dx=.816*width*radial*Math.cos(a),dz=.689*width*radial*Math.sin(a);
       const u=(j<3?.774:.288+.541*r())*(1.-.315*radial*radial);
-      const y=trunk+(1.-trunk)*u;
-      const w=width*(.301+.336*r())*(j===0?1.21:1.);
-      const h=(1.-trunk)*(.199+.217*r())*(kind===1?1.184:1.);
+      let y=trunk+(1.-trunk)*u;
+      let w=width*(.301+.336*r())*(j===0?1.21:1.);
+      let h=(1.-trunk)*(.199+.217*r())*(kind===1?1.26:1.);
+      if(fork){
+        const [x0,y0,z0,size]=fork[j%4];
+        dx=width*x0+dx*.456;
+        dz=width*z0+dz*.719;
+        y=y0+.32*(u-.53);
+        w*=size*1.076;
+        h*=size*.895;
+      } else if(kind===1){
+        dx*=1.32-.823*y;
+        w*=1.651-1.09*y;
+      }
       const tone=(.56+.74*y-.28*dx/width-.11*dz/width)*(.829+.362*r());
       const top=v(dx-.061*w,y+h,dz+.078*w,tone*1.32,0,0,1,0);
       const bottom=v(dx+.11*w,y-h,dz-.045*w,tone*.49,0,0,-1,0);
@@ -118,9 +137,9 @@ export function distanceTrees(uniforms){
   brake(-8.41,32.48,9,8.67,5.74,1.07);
   brake(7.48,39.66,6,4.85,5.12,1.12);
   tree(4.21,54.74,2.29,1.18,2);
-  tree(3.18,56.11,1.68,.763);
+  tree(3.18,56.11,1.55,.686);
   brake(2.87,55.47,7,6.493,4.18,1.19);
-  tree(-21.42,64.12,3.47,1.57,2);
+  tree(-21.42,64.12,3.82,1.638,2);
   brake(-22.28,61.11,12,11.74,-4.61,1.92);
   brake(22.67,56.6,12,12.36,7.16,1.526);
   tree(28.73,55.62,2.26,.41,1);
@@ -135,6 +154,26 @@ export function distanceTrees(uniforms){
   brake(29.63,218.46,27,44.16,-13.49,4.41);
   brake(-112.87,199.67,24,38.45,12.53,5.62);
   brake(109.1,180.37,34,45.51,-11.06,4.89);
+  // Off-axis hedges trace the field boundaries across several contours.
+  // Break the uninterrupted swath of gold on the east slope.
+  brake(12.52,44.13,12,8.33,6.39,1.174);
+  brake(35.72,79.44,15,14.37,-11.38,1.24);
+  tree(35.16,78.19,2.28,.87);
+  brake(-6.47,73.71,12,11.04,-5.65,1.04);
+  brake(-46.45,165.9,21,23.05,13.28,3.24);
+  tree(-24.28,66.72,1.84,.772);
+  tree(-23.61,67.27,2.748,.417,1);
+  tree(-20.02,62.51,.773,.586);
+  tree(12.64,43.12,1.774,.45,1);
+  tree(12.13,42.94,1.422,.354,1);
+  tree(12.04,43.29,.878,.687);
+  tree(15.77,46.83,1.507,.925,2);
+  tree(17.84,48.57,.85,.89);
+  tree(11.31,62.45,.711,.622);
+  tree(10.88,64.08,1.469,.69);
+  tree(4.926,55.17,1.493,.657);
+  tree(1.034,87.46,2.741,.415,1);
+  tree(.48,88.29,2.018,.382,1);
   const t=new T.DataTexture(shade,W,H,T.RGFormat);
   t.magFilter=T.LinearFilter;
   t.minFilter=T.LinearMipmapLinearFilter;
@@ -168,7 +207,7 @@ export function distanceTrees(uniforms){
         float key=max(0.,dot(crown,fieldSun))*wxLight.w;
         foliage*=.931+.263*key;
         vec3 col=mix(foliage,vec3(.241,.193,.152),pigment.y)*pigment.x;
-        col*=cover*(.974+.056*gust*wind);
+        col*=(min(cover,1.)+.637*max(0.,cover-1.))*(.974+.056*gust*wind);
         col+=vec3(.021,.059,.111)*max(0.,1.-cover);
         col+=vec3(.088,.113,.052)*smoothstep(1.52,2.36,pigment.x);
         color=surface(fieldDistance(col,p),air,.13);

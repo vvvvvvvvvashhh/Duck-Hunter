@@ -1,3 +1,4 @@
+import {cinema} from './edition.js';
 import * as T from 'three';
 import {cloudPosition,cloudParcel} from './skyConvection.js';
 import {stormVolume} from './skyStorm.js';
@@ -88,6 +89,14 @@ vec4 integrate(vec2 slope){
     float altitude=smoothstep(.033,.104,p.y);
     float daylight=(.51*exp(-.97*sh)+.49*exp(-.216*sh))*(.46+.54*altitude);
     float fill=.433*exp(-.89*vertical)+.215*exp(-.156*sh)+.248*altitude+.096*clamp(.5+4.*z,0.,1.);
+    ${cinema?`
+    // Integrate an extra short path between the deeply shadowed and
+    // sunlit faces. Optical depth governs the colour of the returning light.
+    float pocket=.64*occlude(p+upper*.005)+.48*occlude(p+upper*.016);
+    float softOcclusion=exp(-.57*vertical-.146*sh);
+    daylight=(.64*exp(-.832*sh-.29*pocket)+.39*exp(-.218*sh))*(.51+.49*altitude);
+    fill=.391*softOcclusion+.216*exp(-.138*sh)+.226*altitude+.08*clamp(.5+4.*z,0.,1.);
+    `:''}
     float rim=sh;
     if(wxLight.z>.004||distant){
       rim=.77*occlude(p+light*.007)+1.51*occlude(p+light*.02)
@@ -177,6 +186,16 @@ vec4 integrateStorm(vec2 slope){
     float upper=smoothstep(-.047,.055,q.y-fog.y);
     float distanceFill=smoothstep(-.271,.263,z);
     float extinction=1.-exp(-34.68/float(taps)*(.55+.9*u)*rho);
+    ${cinema?`
+    // Indirect illumination from the open lower sky under the shelf.
+    // A detached roll of scud gets a cool rim; dense interiors absorb it.
+    vec3 updraft=vec3(.23,-.941,.182);
+    float occlusion=shadow(q+.031*updraft)+1.21*shadow(q+.089*updraft);
+    float falloff=exp(-.86*occlusion);
+    float spill=exp(-.19*sh-.37*occlusion);
+    direct=mix(direct*.754,direct*1.17,falloff)+.123*spill;
+    rear+=falloff*.22*(1.-upper);
+    `:''}
     vec4 stepLight=vec4(direct*(.36+.64*upper),1.,distanceFill,rear);
     energy+=(1.-energy.g)*extinction*stepLight;
     if(energy.g>.994)break;

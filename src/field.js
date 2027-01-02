@@ -1,8 +1,10 @@
+import {cinema} from './edition.js';
 import * as T from 'three';
 import {airFlow} from './fieldGust.js';
 import {weatherUniforms,weatherValues,rainBands} from './skyWeather.js';
 import {cloudUniforms} from './cloudLight.js';
 import {canopyUniforms} from './canopyLight.js';
+import {coatOcclusion} from './hound-shadow.js';
 import {bankPigment} from './reedsSoil.js';
 import {meadowStems} from './seedheads.js';
 import {barley} from './fieldBarley.js';
@@ -41,7 +43,7 @@ void main(){
   p.y+=stubble*(1.-soil.y)*(1.-.79*soil.z)*(1.-smoothstep(158.,191.,-p.z));
   // Leave the entire shared row undisturbed, including the rut and the
   // stubble. The same easing is applied to the roots on this shoulder.
-  p.y=mix(position.y,p.y,smoothstep(5.05,6.62,-p.z));
+  p.y=mix(position.y,p.y,smoothstep(5.97,6.75,-p.z));
   point=p;
   face=normal;
   gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
@@ -51,6 +53,7 @@ const earthFragment=/*glsl*/`
 ${airFlow}
 ${rainBands}
 ${bankPigment}
+${coatOcclusion}
 uniform sampler2D veils,swardContact;
 varying vec3 point;
 varying vec3 face;
@@ -70,14 +73,24 @@ void main(){
   vec2 airMass=p-vec2(2.02,.58)*windPhase;
   vec2 spray=cropSpray(p,shade,air.y);
   vec2 wave=texture2D(grain,airMass*vec2(.00083,.001834)).ba;
-  float surge=swath(p)*smoothstep(14.,49.,d);
-  float shine=wind*(.52*wave.r+.48*wave.g-.51)+.76*surge;
+  float surge=swath(p)*smoothstep(9.,42.,d);
+  float shine=wind*(.52*wave.r+.48*wave.g-.51)+.91*surge;
   float variegation=(patchy.g-.49)*.23+(clod.g-.5)*.13+(grit.b-.51)*.18;
   vec3 turf=mix(vec3(.219,.253,.088),vec3(.469,.379,.157),dry);
   turf+=vec3(.138,.099,.038)*smoothstep(.12,.86,patchy.r);
   turf+=variegation+.082*shine;
   vec3 ears=mix(vec3(.634,.469,.238),vec3(.91,.729,.403),.38*dry+.34*patchy.r+.28*wave.g);
   ears+=vec3(.177,.172,.127)*shine+.61*variegation;
+  // Follow the hillside rather than a repeating strip across the
+  // picture. Two narrow tramlines break up the tillage at a distance.
+  float east=p.x+.249*d+3.78*sin(d*.079+2.28)+2.11*sin(d*.141-.8);
+  float crossing=d+.41*p.x-2.23*sin(p.x*.12);
+  float wheel=min(abs(east-28.71),abs(east-30.21));
+  float rut=1.-smoothstep(.057,.501+fwidth(east)*.4,wheel);
+  float tram=1.-smoothstep(.214,1.26+fwidth(crossing),abs(crossing-72.3));
+  float bounds=smoothstep(27.,48.,d)*(1.-smoothstep(94.,107.,d));
+  ears*=1.-.246*(.81+.31*wave.r)*bounds*max(tram,rut);
+  ears*=.89+.151*wave.r+.095*patchy.g;
   vec3 crop=mix(turf,ears,soil.w);
   if(d>24.&&d<181.){
     // At grazing incidence a flat noise lookup would blur out all
@@ -89,7 +102,9 @@ void main(){
     float chaff=.126*(awns.r-.475)+.087*(kernel.y-.513);
     float tip=smoothstep(.67,.991,awns.y+.097*surge)*.087;
     float cropDepth=smoothstep(24.,41.,d)*(1.-smoothstep(123.,181.,d));
+    float facing=smoothstep(.17,.94,surge+.32*(kernel.g-.51))*wxLight.w;
     crop+=vec3(1.,.919,.761)*(chaff+tip)*cropDepth;
+    crop+=vec3(.08,.089,.078)*facing*cropDepth*(.32+.68*soil.w);
     // Slower-ripening pockets over wetter, heavier ground.
     vec2 drainage=texture2D(grain,p*.000397+vec2(.1,.716)).ra;
     float soft=1.-smoothstep(.29,.648,drainage.x+.84*n.x-.53*n.z);
@@ -146,6 +161,16 @@ void main(){
   vec3 rgb=crop*shade;
   rgb+=vec3(.016,.061,.143)*max(0.,1.-shade);
   rgb+=vec3(.104,.092,.051)*max(0.,shade-.98);
+  ${cinema?`
+  // Alternating warm open ground and cool slopes add depth without
+  // repainting the crown or applying the same contrast to all distances.
+  float sunPatch=cloudDirect(point);
+  float open=smoothstep(.25,.92,sunPatch)*wxLight.w;
+  float valley=smoothstep(14.,49.,d)*(1.-smoothstep(128.,178.,d));
+  vec3 shaded=rgb*vec3(.841,.937,1.031)+vec3(.013,.023,.045);
+  vec3 wheat=rgb*vec3(1.037,1.003,.937)+vec3(.006,.004,.002);
+  rgb=mix(rgb,mix(shaded,wheat,open),valley*(.94-.41*wxAir.x));
+  `:''}
   rgb=fieldDistance(rgb,point);
   rgb=wetCrop(surface(rgb,air,glint),spray,glint);
   if(d>139.&&wxFront.x>.004){
@@ -161,6 +186,10 @@ void main(){
     vec3 duff=commonSoil(point,wxAir.z,wxLight.z,wxLight.w,wxAir.x,wxThunder.x);
     radiance=mix(duff,radiance,smoothstep(4.93,6.38,d));
   }
+  if(d<9.7){
+    float overlap=1.-smoothstep(8.53,9.7,d);
+    radiance*=pawShelter(point)*mix(1.,shadeByDog(point),.714*wxLight.w*cloudDirect(point)*overlap);
+  }
   gl_FragColor=vec4(radiance,1.);
   #include <colorspace_fragment>
 }`;
@@ -175,12 +204,12 @@ function rollingField(uniforms){
   return fieldTriangles(soil,4.9);
 }
 
-export function createField(sun=cloudUniforms(),veils=null){
+export function createField(sun=cloudUniforms(),veils=null,coat={}){
   const field=new T.Group();
   field.name='Open fields';
   const noise=seedNoise();
   const uniforms={
-    ...weatherUniforms(),...canopyUniforms(),...sun,
+    ...coat,...weatherUniforms(),...canopyUniforms(),...sun,
     fieldSun:{value:new T.Vector3(-.73,.74,-.31).normalize()},
     millAngle:{value:new T.Vector2(1,0)},windPhase:{value:0},
     t:{value:0},wind:{value:.5},hedge:{value:new T.Vector4(-2.7,-11.9,1.9,-10.9)},

@@ -1,3 +1,4 @@
+import {gustBand} from './gust-band.js';
 import * as T from 'three';
 import {visibleField} from './fieldView.js';
 import {atmosphere} from './skyWeather.js';
@@ -88,9 +89,9 @@ float cloudShadeAt(vec3 world) {
   float clear=max(breakLight,wxLight.x)*(1.-.74*wxLight.z);
   if(clear>.015&&depth>.001&&direct>.104){
     float focus=lightGap(cloudFoot(world),direct);
-    opening=focus*depth*clear*(.17+.385*wxLight.w);
+    opening=focus*depth*clear*(.691+.321*wxLight.w);
   }
-  return 1.+amount*(.479*light-.284)+opening;
+  return 1.+amount*(.383*light-.293)+opening;
 }
 float cloudShade(vec2 p) {
   return cloudShadeAt(vec3(p.x,.51,p.y));
@@ -129,12 +130,21 @@ vec2 cropSpray(vec2 p,float shade,float mist){
 }
 // Parallel sheaves bow together. A broad pulse crosses the field, breaking
 // into smaller rolling fronts as it moves past the irregular field edge.
+${gustBand}
 float swath(vec2 p) {
   float q=dot(p,vec2(.489,.168))-.936*windPhase;
   float bend=.87*sin(.235*p.y+.084*p.x-.161*windPhase)+.59*sin(.394*p.y+.037*p.x);
   float carrier=sin(q+bend)+.54*sin(1.87*q+.113*p.y+.68*bend);
   float group=.5+.5*sin(.307*q-.133*p.y+.69*bend);
-  return (smoothstep(-.43,1.41,carrier)*(.41+.97*group)-.38)*min(1.34,.38+.73*wind);
+  // Pressure builds on open ground. A steeper leading ripple reveals
+  // pale awns, then the dark reverse passes and the crop rights itself.
+  float open=smoothstep(13.,45.,-p.y);
+  float crest=smoothstep(-.43,1.41,carrier);
+  float wake=smoothstep(.23,1.16,carrier-.77*cos(q+bend));
+  float stroke=crest+.392*open*(crest-wake);
+  float gust=gustBand(p,t);
+  float roll=(stroke*(.41+.97*group)-.38)*min(1.27,.32+.77*wind);
+  return (.59+.18*open)*roll+(.831+.28*open)*gust;
 }
 vec3 fieldWind(vec2 p,float seed){
   float tau=windPhase-.24;
@@ -144,9 +154,9 @@ vec3 fieldWind(vec2 p,float seed){
   float crest=smoothstep(-.56,1.29,pressure+.57*roll);
   float flutter=sin(7.7*t+seed*37.+p.y*3.3);
   float curl=sin(p.x*4.1+p.y*3.3-3.1*tau);
-  float ridge=smoothstep(9.,43.,-p.y)*swath(p);
+  float ridge=swath(p);
   float sweep=smoothstep(.84,1.62,wind);
-  float lean=wind*(.046+.246*crest+.046*curl+.044*flutter+.061*roll)+.15*ridge;
+  float lean=wind*(.043+.171*crest+.038*curl+.036*flutter+.047*roll)+.319*ridge;
   lean+=sweep*(.128+.041*roll)+.049*wxAir.z;
   lean*=inversesqrt(1.+.89*max(0.,lean*lean-.396));
   float shimmer=wind*(.76*crest+.28*roll+.112*flutter)+.96*ridge;

@@ -81,14 +81,14 @@ function pockets(scene,camera){
   function shot(x,y){
     // The muzzle is just below the glass. Unproject it through the real
     // lens so that the whorl remains in the scene during recoil.
-    const origin=new T.Vector3((x-.5)*.56,-1.027,.33).unproject(camera);
+    const origin=new T.Vector3((x-.5)*.73+.18,-1.145,.33).unproject(camera);
     origin.sub(camera.position).multiplyScalar(.899/(-origin.z+camera.position.z)).add(camera.position);
     for(let i=0;i<4;i++){
       const side=i%2?-1:1;
       bag.push({x:origin.x+side*.025*r(),y:origin.y-.03*r(),z:origin.z-.031*i,
-        vx:side*(.21+r()*.51)+.34*(x-.5),vy:.755+r()*.44+(1-y)*.83,vz:-(3.1+1.15*r()),
-        s:.105+r()*.14,time:-i*.009,end:.551+.132*r(),phase:r()*TAU,
-        power:.131+r()*.087,kind:1});
+        vx:side*(.21+r()*.51)+.34*(x-.5),vy:.56+r()*.36+(1-y)*.513,vz:-(3.1+1.15*r()),
+        s:.105+r()*.14,time:-i*.009,end:.353+.151*r(),phase:r()*TAU,
+        power:.018+r()*.021,kind:1});
     }
   }
   function update(t,dt,wind,wet){
@@ -187,7 +187,7 @@ function motes(scene,camera){
         lit*=dry*(1.+1.42*catches);
         if(loose)lit*=rise*(.14+.68*source.w);
         float thick=drift.y*drift.y;
-        gl_PointSize=clamp(size*(.0022+.0063*thick)+coc*.975+.94*ray+.69*catches,1.03,33.);
+        gl_PointSize=clamp(size*(.0013+.0033*thick)+coc*.639+.94*ray+.69*catches,1.03,33.);
         point=vec4(ray,thick,(.43+.69*ray)*(.48+.52*thick)*lit/(1.+coc*.197),min(1.,coc*.34));
       }`,
     fragmentShader:`
@@ -200,7 +200,7 @@ function motes(scene,camera){
         float a=mix(core+.191*disk,disk*.54+.31*exp(-5.*abs(q-.48)),point.w);
         vec3 c=mix(vec3(.936,.591,.154),vec3(1.69,1.453,.934),point.y);
         c+=vec3(.55,.36,.175)*point.x;
-        gl_FragColor=vec4(c,clamp(a*point.z,0.,.85));
+        gl_FragColor=vec4(c,clamp(.56*a*point.z,0.,.47));
         #include <colorspace_fragment>
       }`
   }));

@@ -22,8 +22,7 @@ export function createNaturalist(hunt,camera,optics,subjects){
     trail=null;
     if(!o.follow||o.zoom||o.k>1.65||hunt.active()||hunt.retrievals.length!==1||!b.solo)return;
     trail=b.path;flightStart=b.hitAt;
-    scale=b.index===0?.526:b.index===2?.597:b.index===5?.421:.328;
-    scale+=.155*ramp(.743,1.74,hunt.aspect);
+    scale=.058+.014*ramp(.743,1.74,hunt.aspect);
     release=1;
   }
   function descend(dt){
@@ -81,11 +80,11 @@ export function createNaturalist(hunt,camera,optics,subjects){
       tipX=damp(tipX,fx,target,dt);
       tipY=damp(tipY,fy,target,dt);
       api.snoutDepth=z+.079*ramp(1.074,1.532,call);
-      dst=Math.min(2.29+1.56*ramp(.443,1.15,a),3.75*a+1.16);
+      dst=1.173+.12*ramp(.443,1.15,a);
       px=tipX;py=tipY;h=.5;v=.548-.047*ramp(.76,1.441,call);
       blend=api.sniff;
     }else{
-      dst=1.538+.412*ramp(.52,1.56,a);
+      dst=1.031+.027*ramp(.52,1.56,a);
       px=b.x;py=b.y;
       h=.5-b.dir*(.043+.041*ramp(.6,1.63,a));v=.441;
       blend=beak*o.track;
@@ -197,7 +196,7 @@ export function createNaturalist(hunt,camera,optics,subjects){
         placeX=cx;placeY=cy;kind=want;
       }
     }
-    const rate=k>weight?11.18:o.zoom?23.2:13.41;
+    const rate=k>weight?3.3:o.zoom?23.2:4.1;
     weight=damp(weight,k,rate,dt);
     if(weight<.00049)weight=0;
     api.weight=weight;
@@ -207,7 +206,7 @@ export function createNaturalist(hunt,camera,optics,subjects){
     const u=weight*(1-(o.cine*.81));
     // Interpolate field angle logarithmically. The naturalist shot has
     // no cuts and can yield to the player at any point in the move.
-    const dst=Math.exp(mix(Math.log(o.k),Math.log(factor),u));
+    const dst=mix(o.k,1+.031*(factor-1),u);
     const left=clamp((filmX*factor-placeX)/(factor-1));
     const top=clamp((filmY*factor-placeY)/(factor-1));
     const extra=Math.max(.0,dst-1-(o.k-1)*(1-u));

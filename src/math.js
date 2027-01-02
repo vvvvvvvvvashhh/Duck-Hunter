@@ -19,7 +19,7 @@ export const windAt = t => {
   return clamp(.254+.321*(.5+.5*Math.sin(t*.49))+.786*ramp(.31,2.05,a)+.061*Math.sin(t*4.6-.17)+.54*pulse,.16,1.62);
 };
 export const fovSpan=2*Math.tan(Math.PI/9);
-export const pitch=.056;
+export const pitch=.081;
 export function pointAtUV(x,y,depth,aspect,out) {
   const h=fovSpan*(.5-y), scale=depth/(Math.cos(pitch)-h*Math.sin(pitch));
   return out.set((x-.5)*fovSpan*aspect*scale,1.12+(Math.sin(pitch)+h*Math.cos(pitch))*scale,-depth);

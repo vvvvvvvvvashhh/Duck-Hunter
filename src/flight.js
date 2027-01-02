@@ -12,8 +12,8 @@ const body=[
 ].map(([x,y,z,r])=>[new T.Vector3(x,y,z),r]);
 const wingWidth=[.073,.076,.063,.049,.018];
 
-function actor(i){
-  const duck=createDuck(1207+i*170);
+function actor(i,geometry=null){
+  const duck=createDuck(1207+i*170,geometry);
   return {...duck,wingHit:wingSurface(duck.group),temp:new T.Vector3(),state:{},
     // x,y and radii are all in units of screen height.
     capsules:Array.from({length:3},(_,i)=>Array.from({length:i?5:body.length},()=>({x:0,y:0,r:0})))};
@@ -27,7 +27,7 @@ function projectDuck(a,camera,aspect){
     out.depth=depth;
     out.x=(.5+.5*s.x)*aspect;
     out.y=.5-.5*s.y;
-    out.r=r*camera.projectionMatrix.elements[5]*.5/depth;
+    out.r=r*a.group.scale.x*camera.projectionMatrix.elements[5]*.5/depth;
   }
   for(let j=0;j<body.length;j++)project(a.capsules[0][j],body[j][0],body[j][1]);
   if(a.wings){
@@ -48,6 +48,8 @@ function distanceToShape(arc,x,y){
 export function createFlight(scene,camera,hunt,renderer=null){
   const pattern=renderer?shotPattern(renderer,camera):null;
   const birds=[actor(0),actor(1)];
+  // Same rest mesh, separate pose, plumage, hit test and shutter history.
+  birds.push(actor(2,birds[0].group.children[0].geometry));
   for(const a of birds){a.group.visible=false;scene.add(a.group)}
   function drop(b){
     return birds[b.slot].group.position;
@@ -57,11 +59,12 @@ export function createFlight(scene,camera,hunt,renderer=null){
       const a=birds[b.slot],g=a.group;
       g.visible=b.state==='fly'||b.state==='fall';
       if(!g.visible)continue;
+      g.scale.setScalar(b.hen?1:b.size);
       if(b.state==='fly')pointAtUV(b.x,b.y,b.z,hunt.aspect,g.position);
       else location(b.path,hunt.time-b.hitAt,g.position);
       g.rotation.set(b.roll,b.yaw,b.pitch,'YZX');
       Object.assign(a.state,{phase:b.phase,fall:b.fall,glide:b.glide,wind:hunt.wind,launch:b.launch,
-        call:b.open,alarm:b.alarm,dive:b.dive,bank:b.roll,crossing:b.crossing,weather:hunt.weather,hen:b.hen});
+        call:b.open,alarm:b.alarm,dive:b.dive,bank:b.roll,turnLead:b.turnLead??0,rudder:b.rudder??0,press:b.press??0,crossing:b.crossing,weather:hunt.weather,hen:b.hen,kind:b.kind});
       a.update(hunt.t,dt,a.state);
       projectDuck(a,camera,hunt.aspect);
     }
@@ -75,7 +78,7 @@ export function createFlight(scene,camera,hunt,renderer=null){
       const a=birds[b.slot];
       const depth=a.capsules[0][2].depth;
       if(depth>=nearest)continue;
-      const reach=pattern ? .093*camera.projectionMatrix.elements[5]*.5/depth:0;
+      const reach=pattern ? .093*a.group.scale.x*camera.projectionMatrix.elements[5]*.5/depth:0;
       if(!a.capsules.some(points=>distanceToShape(points,x,ny)<radius+reach))continue;
       // Bypass the GPU roundtrip for a shot wholly inside the solid
       // barrel of the breast. Keep the exact silhouette around moving tips.
@@ -91,7 +94,7 @@ export function createFlight(scene,camera,hunt,renderer=null){
   function marks(){
     return hunt.birds.map(b=>{
       const a=birds[b.slot],c=a.capsules[0][2];
-      return {x:c.x/hunt.aspect,y:c.y,r:c.r,slot:b.slot,state:b.state,index:b.index,
+      return {x:c.x/hunt.aspect,y:c.y,r:c.r,slot:b.slot,state:b.state,index:b.index,kind:b.kind,size:b.size,pattern:b.pattern,
         wings:[1,2].map(i=>a.capsules[i].map(p=>[p.x/hunt.aspect,p.y,p.r]))};
     });
   }

@@ -12,7 +12,7 @@ const route=[
   [-26,23,-172, .97],[-14,34,-187, .26],[  8,39,-182,-.26],
   [ 24,30,-163,-1.1]
 ];
-const dayCount=158,duskCount=2680;
+const dayCount=158,duskCount=1017;
 const course=[route.at(-1),...route,route[0],route[1]];
 
 // Estimate the centre of the projected mass without reading the GPU or
@@ -38,6 +38,10 @@ function trackRoost(out,t,light,air,alarm){
   z-=54*retreat;
   const age=alarm.x+.00291*z-.267;
   const scare=ramp(0,1/.793,age)-ramp(1.27,1.27+1/.43,age);
+  const pass=(t+49)%114;
+  const west=ramp(0,17.5,pass)-ramp(23,43,pass);
+  x-=239*west;
+  z+=28*west;
   x=x*light.w+3.6*Math.sin(.304*t)+6*Math.max(0,1-light.w)+1.34*air.x;
   y-=retreat*(.63*y+4.9)+14.1*light.y;
   out.set(x-7.86*alarm.y*scare,y+7.3*scare,z-7.81*scare);
@@ -83,6 +87,9 @@ const vertex=/* glsl */`
       // of a bend and the long fan on the outside are geometric.
       float clock=.576*t+.137*sin(.248*t);
       float lag=s*(1.26+.26*sin(.728*t))+.102*sin(4.6*s-.96*t)+.183*u;
+      // Separate packets retain their neighbours through a turn.
+      float knot=seed.y<.29?-1.:(seed.y>.761?1.:0.);
+      lag=.68*lag+knot*(1.14+.227*sin(.54*t+.74*knot));
       float k=clock+lag;
       int i=int(mod(floor(k),${route.length}.));
       float q=fract(k);
@@ -92,7 +99,16 @@ const vertex=/* glsl */`
       vec4 l=.5*(c-a),m=.5*(a+c)-b,n=(d-a+3.*(b-c))/6.;
       vec4 path=b+m/3.+q*(l+q*(m+q*n));
       vec3 tangent=l.xyz+q*(2.*m.xyz+3.*q*n.xyz);
-      p=path.xyz;
+      // Send the whole flock over the ridge. The crest leads by a
+      // couple of seconds and the direction of flight rotates with it.
+      float pass=mod(t+49.+lag*1.57,114.);
+      float u0=clamp(pass/17.5,0.,1.);
+      float u1=clamp((pass-23.)/20.,0.,1.);
+      float west=smoothstep(0.,1.,u0)-smoothstep(0.,1.,u1);
+      float turn=9.42*(u0*(1.-u0)/17.5-u1*(1.-u1)/20.);
+      vec3 crossing=vec3(-239.,0.,28.);
+      p=path.xyz+west*crossing;
+      tangent+=turn*crossing;
 
       // A rotating, flattened section with a shallow camber. Rolling a
       // bank edge-on makes a dark seam which travels through the flock.
@@ -106,7 +122,7 @@ const vertex=/* glsl */`
       float broad=10.8+3.7*sin(.56*t-3.14*s)+2.14*cos(wave+.85);
       float thin=3.25+1.57*cos(.92*t+2.11*s)+.84*cos(wave);
       p+=rim*discs.x*broad+normal*(discs.y*thin+3.34*(discs.x*discs.x-.23));
-      p.y+=1.13*sin(4.23*s+.84*t+1.35*u);
+      p.y+=1.13*sin(4.23*s+.84*t+1.35*u)+knot*(3.41+2.73*sin(.434*t+.53*knot));
 
       // A smaller lobe sometimes peels off at a different depth. Its
       // own phase and bank carry it back through the other birds.
@@ -219,7 +235,7 @@ export function createMurmur(scene){
     do{x=2*rng()-1;y=2*rng()-1;z=2*rng()-1}while(x*x+y*y+z*z>1);
     const a=.83+.245*rng()+.33*rng()**8;
     lanes[3*i]=x*a;lanes[3*i+1]=y*a;lanes[3*i+2]=z*a;
-    const radius=.196+.053*rng();
+    const radius=(.196+.053*rng())*(i<dayCount?1:1.238);
     seeds[4*i]=TAU*rng();seeds[4*i+1]=rng();
     seeds[4*i+2]=TAU*(6.53+2.07*rng());seeds[4*i+3]=i<dayCount?-radius:radius;
   }
@@ -267,7 +283,7 @@ export function createMurmur(scene){
       trackRoost(api.center,t,u.light.value,u.air.value,u.alarm.value);
       // The daytime flock stays incidental. Near the treeline there is
       // too little separation to motivate a long-lens shot.
-      api.density=ramp(.085,.62,gold)*(1-ramp(.005,.35,rain))*ramp(2.4,9,api.center.y);
+      api.density=ramp(.085,.62,gold)*(1-ramp(.005,.35,rain))*ramp(2.4,9,api.center.y)*ramp(.52,.26,Math.abs(api.center.x)/(Math.max(.46,aspect)*-api.center.z));
     }
   }
   return api;

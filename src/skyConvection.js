@@ -1,3 +1,4 @@
+import {cinema} from './edition.js';
 // Reused by the far-field light pass. Keep projection, shear and advection
 // together so every opening in the bank tracks its footprint on the meadow.
 // The caller supplies vec2 turbulence(vec2); wrap q.x before atlas lookup.
@@ -160,6 +161,18 @@ vec4 stratify(vec2 p,float dusk,out float haze,out float aureole){
   vec4 scatter=volumeReady.x>.5?textureLod(thermalMap,live,4.11):textureLod(clouds,atlas(q),5.46);
   if(cloudHistory.z<.999)scatter=mix(textureLod(thermalPast,old,4.11),scatter,cloudHistory.z);
   aureole=mix(.83*scatter.r+.17*scatter.g,.79*scatter.a+.21*broad.a,dusk)*(1.-head.g*.86);
+  ${cinema?`
+  // Distinguish a bright, thin rim from a shaded, dense cloud wall.
+  // Use the local integral and neighbouring optical columns, so the
+  // light rolls over the lobes as they advect rather than tracing edges.
+  float cap=clamp((head.r-.56*broad.r)*1.71,0.,1.);
+  float base=clamp(scatter.g-.55*scatter.r,0.,1.);
+  float shallow=1.-smoothstep(.041,.112,p.y);
+  float exposure=1.-dusk;
+  head.b*=1.-(.17*base+.16*shallow)*exposure;
+  head.r+=exposure*(.152*cap*(1.-head.g*.37)-.147*base*head.r);
+  aureole+=.59*scatter.r*(1.-head.g)*exposure;
+  `:''}
   head.rba=mix(head.rba,broad.rba*head.g/max(.018,broad.g),vec3(.128,.238,.183));
   head.g=mix(head.g,broad.g,.035);
   head*=smoothstep(.008,.038,p.y)*(1.-smoothstep(.349,.382,p.y));
@@ -169,6 +182,10 @@ vec4 stratify(vec2 p,float dusk,out float haze,out float aureole){
 vec3 daylight(vec3 sky,vec4 m){
   vec3 radiance=vec3(.328,.411,.481)*m.g+vec3(.314,.311,.294)*m.b;
   radiance+=vec3(.548,.444,.301)*m.r;
+  ${cinema?`
+  radiance=vec3(.285,.389,.497)*m.g+vec3(.406,.391,.338)*m.b;
+  radiance+=vec3(.624,.485,.344)*m.r;
+  `:''}
   return sky+(radiance-m.g*sky);
 }
 `;

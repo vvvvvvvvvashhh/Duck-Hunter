@@ -82,10 +82,15 @@ async function desktop(){
     // A complete round with real pointer events, including double flights.
     const report=await page.evaluate(async()=>{
       const r=window.__reed, canvas=document.getElementById('stage');
-      let guard=0;
-      while(guard++<490&&r.hunt.mode!=='end'){
-        r.step(.095);
-        const h=r.hunt;
+      // Use the same 70 s round budget as the simulation. The dog now
+      // runs to both landing sites, returns, turns and walks into cover.
+      const h=r.hunt,step=.095;
+      const phases=[];
+      for(let i=0;i<Math.ceil(70/step)&&h.mode!=='end';i++){
+        if(i===490||!phases.length||phases.at(-1).wave!==h.wave){
+          phases.push({wave:h.wave,t:+h.time.toFixed(2),hits:h.hitCount,shots:h.shots,dog:h.dog.phase});
+        }
+        r.step(step);
         const b=r.world.marks().find(f=>f.state==='fly'&&f.y>.15&&f.y<.55&&f.x>.08&&f.x<.88);
         if(b&&!h.reload&&h.cooldown<=0&&h.ammo>0){
           const ev=new PointerEvent('pointerdown',{bubbles:true,clientX:b.x*innerWidth,clientY:b.y*innerHeight,
@@ -93,8 +98,9 @@ async function desktop(){
           canvas.dispatchEvent(ev);
         }
       }
-      return r.snapshot();
+      return {...r.snapshot(),phases};
     });
+    console.log('Full round',report.time,report.shots,report.hits,report.phases);
     assert.equal(report.mode,'end');
     assert.equal(report.hits,12);
     assert.equal(report.shots,12);

@@ -61,7 +61,10 @@ for(const touch of [false,true]){
             return [menu.scrollWidth-menu.clientWidth,menu.scrollHeight-menu.clientHeight,stacked];
           };
           const pause=check();q('help').click();const controls=check();q('help').click();
-          measures.push({value,pause,controls});
+          q('hdrOption').click();
+          const display=check();
+          q('hdrBack').click();
+          measures.push({value,pause,controls,display});
         }
         return measures;
       });
@@ -84,7 +87,7 @@ for(const touch of [false,true]){
   }finally{await g.close()}
 }
 const rows=audit.flatMap(({width,height,sizes})=>sizes.map(s=>({width,height,...s})));
-const wide=rows.filter(s=>s.pause[0]||s.controls[0]||s.pause[2].length||s.controls[2].length);
+const wide=rows.filter(s=>s.display[0]||s.display[2].length||s.pause[0]||s.controls[0]||s.pause[2].length||s.controls[2].length);
 const tall=rows.filter(s=>s.pause[1]||s.controls[1]);
 await writeFile('test-results/locales.json',JSON.stringify(audit,null,2));
 console.log('Locale/viewports',rows.length,'overflows',wide.length,wide.slice(0,3),'scroll',tall.length,tall.slice(0,2),'idle',audit[0].idle);

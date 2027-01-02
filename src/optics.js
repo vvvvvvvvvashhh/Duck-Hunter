@@ -1,7 +1,9 @@
+import {cinema} from './edition.js';
 import * as T from 'three';
 import {castGlsl,createFlightShade} from './flightShade.js';
 import {createForeground,closeLayer} from './nearGrass.js';
 import {filmStock} from './film.js';
+import {displayLight} from './display-light.js';
 import {airy} from './aerial.js';
 import {refractFilm,createGlass} from './glass.js';
 import {createAirVolume,recoverAir} from './airVolume.js';
@@ -24,6 +26,7 @@ ${canopyGLSL}
 ${recoverAir}
 ${closeLayer}
 uniform mat4 eyeToWorld;
+${cinema?'uniform vec4 focalActor[3];':''}
 ${refractFilm}
 ${airy}
 float noise(vec2 p){
@@ -48,6 +51,7 @@ vec3 expose(vec3 c,float shadow){
   return max(tone,vec3(.00021));
 }
 ${filmStock}
+${displayLight}
 vec3 bokeh(vec2 q,float radius,vec2 px,vec3 center,float grain,float invD){
   float a=grain*.29;
   vec2 axis=vec2(cos(a),sin(a));
@@ -105,6 +109,8 @@ void main(){
   vec2 dx=1./size;
   float z=texture2D(zMap,v).x;
   float invDist=(1.-z)*20.+z*.003125;
+  vec2 c=frame.xy+(v-.5)*frame.zw;
+  vec3 surface=(eyeToWorld*vec4(vec3((c-.5)*vec2(aspect,1.)*.72794047,-1.)/invDist,1.)).xyz;
   float sky=1.-smoothstep(.005,.031,invDist);
   float lens=clamp((zoom-1.)/1.49,0.,1.);
   // At the wide stop the dog's eyes and bird share the sharp zone.
@@ -113,8 +119,35 @@ void main(){
   float strengthOfField=clamp(size.y*.00297,1.64,7.1)+size.y*(.0134*closeUp+.027*lens*lens+.018*cine);
   float offAxis=max(.0,abs(invDist-1./focus)-.005*lens-.012*cine);
   float coc=offAxis*strengthOfField;
+  ${cinema?`
+  // Focus is a distance in metres. At the wide stop, form the blur disc
+  // on the supersampled negative, before the final display resolve.
+  float wide=(1.-smoothstep(.1,.82,lens))*(1.-cine);
+  float nearSide=smoothstep(.211,.42,invDist);
+  float aperture=mix(.0078,.018,nearSide)*size.y;
+  float defocus=max(0.,abs(invDist-1./focus)-.027);
+  float blurRadius=min(aperture*defocus,11.);
+  // Keep the silhouettes in the full playable depth interval legible.
+  // Only the nearby fringe and the fields behind the flight get full blur.
+  float distanceMask=1.-smoothstep(.049,.113,invDist);
+  float subject=mix(.21,1.,max(distanceMask,nearSide));
+  coc=mix(coc,blurRadius*subject,wide);
+  // Fast focus tracking on the three moving subjects. Test the actual
+  // visible depth, not a circle on the screen, so the gaps between flight
+  // feathers continue to show a defocused background.
+  float lockOn=0.;
+  if(invDist>.068&&invDist<.72){
+    for(int i=0;i<3;i++){
+      vec4 bird=focalActor[i];
+      vec3 dist=bird.xyz-surface;
+      float rad=bird.w;
+      lockOn=max(lockOn,step(.1,rad)*(1.-smoothstep(.28,.57,dot(dist,dist)/max(.01,rad*rad))));
+    }
+  }
+  coc=mix(coc,min(coc,.37+.092*size.y/1080.),lockOn);
+
+  `:''}
   float spread=clamp(.061+coc,.063,1.61);
-  vec2 c=frame.xy+(v-.5)*frame.zw;
   vec2 sensor=mirage(c,v,invDist);
   vec3 center;
   if(fidelity>2.5&&size.y>outputSize.y*1.11){
@@ -136,6 +169,18 @@ void main(){
   }
   float soft=lens>.12||closeUp>.02?smoothstep(1.16,3.8,coc):0.;
   if(soft>.001)rgb=bokeh(v,min(coc,19.),dx,rgb,n,invDist);
+  ${cinema?`
+  // Stop the depth resolve at the sky plane. Clamp the contribution of
+  // the pyramid at contrast edges so bright sky cannot leak over leaves.
+  if(wide>.01 && invDist>.00345 && distanceMask>.001){
+    float radius=blurRadius*distanceMask;
+    float amount=wide*smoothstep(.81,2.61,radius);
+    float lod=max(.0,log2(max(1.,radius*.412)));
+    vec3 outOfFocus=textureLod(daylight,v,lod).rgb;
+    vec3 diff=outOfFocus-rgb;
+    rgb+=clamp(diff,-.19,.19)*amount*.813;
+    soft=max(soft,amount*.82);
+  }`:''}
   if(radial>.55&&soft<.94){
     vec2 fr=dx*axis*(.106+.13*radial)*(1.-soft);
     rgb.r+=.49*(texture2D(negative,v-fr).r-center.r);
@@ -169,7 +214,6 @@ void main(){
   float sunHaze=exp(-4.81*distance2);
   vec3 participation=airAt(v,invDist);
   float beam=min(1.,participation.x*3.87);
-  vec3 surface=(eyeToWorld*vec4(vec3((c-.5)*vec2(aspect,1.)*.72794047,-1.)/invDist,1.)).xyz;
   float peak=sin(.77*time+.36)+.72*cos(1.18*time-.8)+.24*sin(1.76*time+2.1);
   float cut=smoothstep(.062,.144,invDist);
   float key=strength*sunny*sunny*(.90+.62*sunbreak+.31*amber);
@@ -180,12 +224,8 @@ void main(){
   vec2 src=(sun-frame.xy)/frame.zw*vec2(aspect,1.);
   float solar=exp(-1.36*dot(src,src))*passing*key*(.69+.21*peak);
   float height=clamp(1.-abs(c.y-.437)*3.01,0.,1.);
-  // Rain cools the shade and fills it with scattered skylight. The field
-  // and the sky light themselves, so introduce this only on local surfaces.
-  // Keep pigment under diffuse skylight. The volume already contributes
-  // veiling light up to this surface, and the field lights itself.
-  vec3 underCloud=rgb*vec3(1.085,1.116,1.072);
-  rgb=mix(rgb,underCloud,cloud*nearby);
+  // Wet reflectance belongs to each material. Keep the black level
+  // of covered bark and the undersides of leaves intact.
   float lit=smoothstep(.043,.334,y);
   rgb*=1.+amber*nearby*mix(vec3(-.107,-.156,.082),vec3(.073,-.04,-.217),lit);
   float arc=1.-.91*abs(c.x-(.5+.198*lightEvent.y));
@@ -201,12 +241,14 @@ void main(){
     glade=cloudDirect(surface);
     leaf=canopyShade(surface,2.14);
     float diffuse=(.87-.26*rain)*(.76+.24*shallow);
-    float sunlit=glade*(1.-leaf);
-    vec3 ratio=mix(vec3(.595,.678,.797),vec3(1.084,1.059,1.014),sunlit);
+    ${cinema?'diffuse*=1.-.39*smoothstep(.42,.73,c.y);':''}
+    float sunlit=${cinema?'.79+.21*glade':'glade'};
+    sunlit*=1.-leaf;
+    vec3 ratio=mix(${cinema?'vec3(.351,.473,.648),vec3(1.009,1.003,.984)':'vec3(.595,.678,.797),vec3(1.084,1.059,1.014)'},sunlit);
     rgb*=mix(vec3(1.),ratio,sunny*diffuse*(1.-.52*soft));
   }
   float passage=0.;
-  if(invDist>.042&&soft<.97&&birds[0].w+birds[1].w>.001){
+  if(invDist>.042&&soft<.97&&birds[0].w+birds[1].w+birds[2].w>.001){
     passage=flyover(surface)*(1.-soft)*sunny*(1.-leaf*.643);
     rgb*=1.-passage*vec3(.619,.527,.412);
   }
@@ -217,12 +259,12 @@ void main(){
   float fleck=smoothstep(.013,.167,dot(local,lum));
   float tip=meadow*mix(.26,1.,cut)*(.39*tender+.68*fleck+.32*lit);
   float glint=key*(.043+.28*glade+.61*beam)*(1.-.88*leaf)*(1.-passage)*(1.-.59*soft);
-  rgb+=glint*tip*light*(.058+.71*rgb)*(1.-.62*smoothstep(.46,.89,y));
+  rgb+=glint*tip*light*(.02+.28*rgb)*(1.-.62*smoothstep(.46,.89,y));
   rgb+=(.078+.074*wet)*(1.-soft)*back*smoothstep(.217,.731,dot(energy.rgb,lum));
   rgb+=veil*(1.-soft)*(.017+.072*smoothstep(.21,.65,dot(halation,lum)))*vec3(1.,.904,.765);
   // Sunlight, the broad sky and extinction are integrated along the
   // same line of sight. Occluders interrupt the integral in world space.
-  vec3 sunlight=mix(vec3(1.26,1.016,.613),vec3(1.37,.688,.265),amber);
+  vec3 sunlight=mix(mix(vec3(1.26,1.016,.613),vec3(1.166,1.022,.776),cloud),vec3(1.37,.688,.265),amber);
   vec3 diffuse=mix(vec3(.154,.242,.331),vec3(.133,.222,.331),rain);
   diffuse=mix(diffuse,vec3(.395,.202,.173),amber);
   vec3 inscatter=participation.r*sunlight*strength+participation.g*diffuse;
@@ -247,16 +289,32 @@ void main(){
   float deep=1.-smoothstep(.005,.148,y);
   rgb*=1.-deep*mix(.121,.203,distant);
   float backdrop=smoothstep(.016,.097,1./focus-invDist);
-  rgb*=1.-(.247*backdrop+.019)*cine;
+  rgb*=1.-.042*backdrop*cine;
+  ${cinema?`
+  // Additional forward scatter in the glass at very high contrasts.
+  // The glare is sourced from this frame's radiance, so it follows the
+  // moving canopy; no streaks painted onto the screen.
+  float transmission=(1.-cloud*.8)*(.51+.49*key);
+  float shoulderEnergy=smoothstep(.23,.94,dot(halation,lum));
+  vec3 stray=max(halation-rgb*.67,0.);
+  rgb+=stray*vec3(.024,.018,.014)*transmission*shoulderEnergy;
+  rgb+=vec3(.019,.027,.042)*cloud*back*(1.-sky);
+  `:''}
   rgb=inTheGrass(rgb,v,c,invDist);
   rgb*=1.-edge*grade;
   rgb+=flare*vec3(.34,.139,.044)*exp(-1.36*dot(axis-vec2(.0,.77),axis-vec2(.0,.77)));
   rgb=printLight(rgb,v,y,rain,amber,beam*key,soft);
   rgb=wetGlass(rgb,v,cloud,amber);
+  #ifdef EXTENDED_PRINT
+  vec3 sceneLight=rgb;
+  #endif
   rgb=mix(stock(max(rgb,0.)),develop(max(rgb,0.),shade),grade);
   float gr=n+.59*noise(gl_FragCoord.yx+5.891)-.795;
   float textureWeight=film>3.5?1.28:(fidelity>2.5?.38:.79);
-  rgb+=gr*grain*textureWeight*(.0071+.0092*(1.-rgb.g));
+  rgb+=gr*grain*textureWeight*(1.-.68*sky)*(.0071+.0092*(1.-rgb.g));
+  #ifdef EXTENDED_PRINT
+  rgb=projectLight(rgb,sceneLight,sky,wet,point,amber);
+  #endif
   gl_FragColor=vec4(rgb,1.);
 }
 `;
@@ -281,9 +339,14 @@ export function createLens(renderer,camera){
     eyeToWorld:{value:camera.matrixWorld},
     wind:{value:.5},zoom:{value:1},frame:{value:new T.Vector4()},strength:{value:1},daylight:{value:null},
     fidelity:{value:1},cine:{value:0},aspect:{value:1},focus:{value:5.25},shutter:{value:0},grade:{value:1},grain:{value:1},flare:{value:0}};
+  const display={active:false,paper:new T.Vector2(1,4),steps:new T.Vector4(),present:null,canHDR};
+  uniforms.paper={value:display.paper};
+  uniforms.stepsRect={value:display.steps};
   const quad=new T.PlaneGeometry(2,2);
   const glass=createGlass(renderer,quad,uniforms);
   const cast=createFlightShade(renderer,uniforms);
+  const focalActor=Array.from({length:3},()=>new T.Vector4(0,0,0,0));
+  if(cinema)uniforms.focalActor={value:focalActor};
   const shape=shapeSun(camera,uniforms);
   const sun=createSunlight(renderer,quad,uniforms);
   const medium=createAirVolume(renderer,quad,uniforms,fullscreen);
@@ -293,6 +356,21 @@ export function createLens(renderer,camera){
     fragmentShader:grading,depthTest:false,depthWrite:false,toneMapped:false
   }));
   screen.frustumCulled=false;
+  const standard=screen.material;
+  let extended;
+  function extendedFilm(){
+    return extended??=new T.ShaderMaterial({uniforms,vertexShader:fullscreen,fragmentShader:grading,
+      defines:{EXTENDED_PRINT:1},depthTest:false,depthWrite:false,toneMapped:false});
+  }
+  function present(){
+    screen.material=display.active?extendedFilm():standard;
+    renderer.setRenderTarget(null);
+    const auto=renderer.autoClear;
+    renderer.autoClear=false;
+    renderer.render(screen,fbCam);
+    renderer.autoClear=auto;
+    if(display.active)display.present();
+  }
   const fbCam=new T.OrthographicCamera(-1,1,1,-1,0,1);
   function resize(w,h,samples=4,hdr=false,ultra=false,outW=w,outH=h){
     uniforms.outputSize.value.set(outW,outH);
@@ -349,31 +427,85 @@ export function createLens(renderer,camera){
     medium.draw(weather);
     front.draw(time,focus,zoom,shutter);
     glass.draw(weather.skyTime??time,weather,shutter);
-    renderer.setRenderTarget(null);
-    renderer.render(screen,fbCam);
+    present();
   }
   function print(film){
     uniforms.film.value=film;
-    renderer.setRenderTarget(null);
-    renderer.render(screen,fbCam);
+    present();
   }
   function prepare(){
     const rt=renderer.getRenderTarget();
     renderer.setRenderTarget(null);
     renderer.compile(screen,fbCam);
+    if(canHDR&&navigator.gpu&&window.top===window.self){
+      screen.material=extendedFilm();
+      renderer.compile(screen,fbCam);
+      screen.material=standard;
+    }
     renderer.setRenderTarget(rt);
     sun.compile();medium.compile();glass.compile();front.compile();
   }
-  async function prime(scene,actors){
+  // An isolated shutter tile has no scene lights. Three therefore builds
+  // a different program key (no PCF defines), even though the glazing
+  // and the individual feather uniforms are the same. Keep both keys
+  // pinned on the actual materials, including the hidden second and
+  // third slots. A prepare against the meadow alone cannot do this.
+  function queueShutter(actors){
+    const old=renderer.getRenderTarget();
+    const tile=new T.WebGLRenderTarget(768,768,{
+      type:canHDR?T.HalfFloatType:T.UnsignedByteType,
+      colorSpace:canHDR?T.LinearSRGBColorSpace:T.SRGBColorSpace,
+      depthBuffer:true,generateMipmaps:false
+    });
+    tile.scissor.set(0,0,12,12);tile.scissorTest=true;
+    renderer.setRenderTarget(tile);
+    try{
+      for(const {group} of actors)renderer.compile(group,camera);
+    }finally{renderer.setRenderTarget(old)}
+    return tile;
+  }
+  async function primeShutter(actors,tile){
+    const old=renderer.getRenderTarget();
+    try{
+      renderer.setRenderTarget(tile);
+      const ready=actors.map(a=>renderer.compileAsync(a.group,camera));
+      renderer.setRenderTarget(old);
+      await Promise.all(ready);
+      renderer.setRenderTarget(tile);
+      const preview=camera.clone();
+      preview.position.set(0,0,5);preview.rotation.set(0,0,0);
+      preview.clearViewOffset();
+      for(const {group} of actors){
+        const mesh=group.children[0],visible=group.visible,cull=mesh.frustumCulled;
+        try{
+          group.visible=true;mesh.frustumCulled=false;
+          // Force the same fresh material selection as the first live draw.
+          mesh.material.needsUpdate=true;
+          renderer.render(group,preview);
+        }finally{
+          mesh.frustumCulled=cull;group.visible=visible;
+          mesh.material.needsUpdate=true;
+        }
+      }
+    }finally{
+      renderer.setRenderTarget(old);
+      tile.dispose();
+    }
+  }
+  async function prime(scene,actors,shutterTile){
     const old=renderer.getRenderTarget();
     renderer.setRenderTarget(target);
     const compileProm=renderer.compileAsync(scene,camera);
     renderer.setRenderTarget(old);
     await compileProm;
+    await primeShutter(actors,shutterTile);
     // Some drivers defer the final native pipeline link until actual
     // indexed draws. A small scissor covers the nonvisible variants too.
-    const restore=[];
+    const restore=[],culled=[];
     scene.traverse(o=>{
+      if(o.frustumCulled&&(o.isMesh||o.isPoints||o.isLine)){
+        culled.push(o);o.frustumCulled=false;
+      }
       if(!o.visible&&o.name!=='Flight exposure'){
         restore.push(o); o.visible=true;
       }
@@ -397,10 +529,11 @@ export function createLens(renderer,camera){
       }finally{coverage.dispose()}
     }finally{
       for(const o of restore)o.visible=false;
+      for(const o of culled)o.frustumCulled=true;
       target.scissorTest=false;
       target.scissor.set(0,0,target.width,target.height);
       renderer.setRenderTarget(old);
     }
   }
-  return {front,medium,print,render,resize,prepare,prime,cast,canHDR,hdrMSAA,pairAA,msaa,maxDim,wipe:glass.wipe,splash:glass.splash,dropCount:glass.count};
+  return {display,focalActor,front,medium,print,render,resize,prepare,prime,queueShutter,cast,canHDR,hdrMSAA,pairAA,msaa,maxDim,wipe:glass.wipe,splash:glass.splash,dropCount:glass.count};
 }

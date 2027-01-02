@@ -19,7 +19,9 @@ npm ci
 npm run build
 ```
 
-Open `dist/index.html`. Run `npm test` for the simulation tests.
+Open `dist/index.html`. Press **P → HDR** for display status, paper white, peak and calibration. HDR is automatic on compatible displays. Embedded players stay in SDR. Run `npm test` for the simulation tests.
+
+`npm run build:ab` builds both games with the same flight and retrieval rules. A uses the previous lighting and B uses the new renderer. Run `npm run compare` with Chromium installed to capture matched frames and package `dist/AB.html` with both games. The comparison page also launches pairs or trios for practice. Run `npm run test:compare` to check the package.
 
 ### [MIT + required attribution](LICENSE)
 

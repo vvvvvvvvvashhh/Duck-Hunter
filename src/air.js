@@ -1,12 +1,17 @@
+import {cinema} from './edition.js';
 import * as T from 'three';
 import {sunFrame,apertures} from './sunlight.js';
 import {random,clamp,mix,TAU,ramp} from './math.js';
 
 function pollen(scene,camera){
   const r=random(3403),pts=[],settings=[];
-  for(let i=0;i<203;i++){
+  for(let i=0;i<(cinema?327:203);i++){
     const z=1.2+r()*10;
-    pts.push((r()-.5)*2.21*z, (i<139?.72:1.28)+.95*r()**2,-z);
+    if(i<203)pts.push((r()-.5)*2.21*z, (i<139?.72:1.28)+.95*r()**2,-z);
+    else {
+      const d=4.9+6.6*r();
+      pts.push(-d*(.143+.52*r()),.61+r()*2.91,-d);
+    }
     settings.push(r(),TAU*r(),r(),r());
   }
   const g=new T.BufferGeometry();
@@ -19,6 +24,7 @@ function pollen(scene,camera){
       attribute vec4 settings;
       ${apertures}
       uniform float clock,wind,size,wash,drift;
+      uniform vec3 uWorldSun;
       varying vec4 tint;
       void main(){
         vec3 p=position;
@@ -34,6 +40,12 @@ function pollen(scene,camera){
         gl_PointSize=clamp(size*(.0021+.0029*a.x)/depth,1.,6.);
         float k=max(.0,cos(t*3.6+a.y));
         float sun=inShaft(p);
+        ${cinema?`
+        // Dust scatters most strongly looking back towards the sun.
+        float phase=pow(max(0.,dot(normalize(p-cameraPosition),uWorldSun)),5.);
+        gl_PointSize*=1.+sun*(.31+1.41*phase);
+        k=min(1.,k+phase*sun*.47);
+        `:''}
         float vigor=(.034+.14*k*k+sun*(.036+.246*k*k*k))*(1.-wash);
         tint=vec4(mix(vec3(.28,.213,.092),vec3(1.31,1.14,.692),a.w*.51+.37*k*sun),
           vigor*(.29+.58*a.x));

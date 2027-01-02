@@ -1,3 +1,4 @@
+import {cinema} from './edition.js';
 import {bell,clamp,ramp,mix,windAt} from './math.js';
 
 export const fronts=['天气流转','晴日','风雨','太阳雨','金色夕照'];
@@ -13,6 +14,27 @@ const presets=[
 // The weather is a continuous curve of independent state variables.
 // The rain shadow leads the drops, the ground dries much more slowly
 // than the air, and thunder travels at its own speed.
+// Ease through the formation of the lower deck. Once the valley has
+// fallen into shadow the leading gust runs ahead of rain. The final
+// colour change occupies more than half a minute. Match both value
+// and derivative at each boundary, including the end of the cycle.
+const weatherSpan=114;
+const afternoon=[
+  [8.5,8.5,1],[11.57,10.69,.486],[16.63,13.19,.509],
+  [20.91,16.54,1.006],[25.04,20.71,.96],[29.62,24.19,.491],
+  [34.15,26.37,.355],[38.06,27.94,.465],
+  [44.9,32.66,.648],[56.3,40.45,.497],[63,43.26,.398],[79.12,50.47,.309],
+  [99,55.22,.217],[108,57.44,.278],[weatherSpan,60,1]
+];
+function phase(elapsed){
+  if(elapsed<=8.5)return elapsed;
+  let i=1;
+  while(i+1<afternoon.length&&afternoon[i][0]<elapsed)i++;
+  const a=afternoon[i-1],b=afternoon[i],d=b[0]-a[0];
+  const f=clamp((elapsed-a[0])/d);
+  return mix(a[1],b[1],f*f*(3-2*f))+f*(1-f)*d*((1-f)*a[2]-f*b[2]);
+}
+
 export function createClimate(emit){
   const state={mode:0,overcast:0,rain:0,wet:0,squall:0,flash:0,flashSide:-1,
     rainbow:0,gold:0,sunbreak:0,sun:1,wind:windAt(0),gust:0,clock:0,
@@ -25,7 +47,7 @@ export function createClimate(emit){
     Object.assign(base,state);
     state.mode=id;
     changed=instant?now-12:now;
-    next=id===2?now+(instant?2.72:4.59):-1;
+    next=id===2?now+(instant?2.72:5.41):-1;
     if(instant){last=now;thunder=0;lightning=-12;update(now)}
   }
   function update(t,preview=0){
@@ -34,7 +56,7 @@ export function createClimate(emit){
     changed-=preview;
     shift+=preview;
     state.skyTime=t+shift;
-    const cycle=t%60,mode=state.mode,age=t-changed;
+    const elapsed=t%weatherSpan,cycle=phase(elapsed),mode=state.mode,age=t-changed;
     if(!mode){
       goal.overcast=.93*band(9.59,18.36,23.49,31.6,cycle)+.168*band(23.55,28.51,34.1,45.75,cycle);
       goal.squall=clamp(.79*band(9.1,14.6,21.8,29.6,cycle)+.32*bell(cycle,16.16,2.21)+.19*bell(cycle,24.52,1.85));
@@ -61,11 +83,11 @@ export function createClimate(emit){
     for(let i=0;i<keys.length;i++){
       const k=keys[i],rising=goal[k]>base[k];
       let u;
-      if(k==='overcast')u=rising?ramp(.05,3.92,age):ramp(.24,4.13,age);
+      if(k==='overcast')u=rising?ramp(.012,6.86,age):ramp(.02,7.39,age);
       else if(k==='squall')u=rising?ramp(0,2.56,age):ramp(.63,4.26,age);
       else if(k==='wet')u=rising?ramp(1.05,5.26,age):ramp(1.62,8.92,age);
-      else if(k==='rain')u=rising?ramp(1.21,4.14,age):ramp(.31,2.78,age);
-      else if(k==='rainbow')u=rising?ramp(1.36,4.9,age):ramp(.09,2.23,age);
+      else if(k==='rain')u=rising?ramp(2.21,5.71,age):ramp(.82,3.79,age);
+      else if(k==='rainbow')u=rising?ramp(2.63,6.51,age):ramp(.09,2.23,age);
       else if(k==='gold')u=ramp(.05,5.76,age);
       else u=ramp(.17,3.74,age);
       state[k]=clamp(mix(base[k],goal[k],u));
@@ -99,11 +121,11 @@ export function createClimate(emit){
       // separate before the bright valley is revealed from that side.
       state.trailing=mix(base.trailing,1,ramp(.005,underCloud?1.74:.95,age));
     }else state.trailing=base.trailing;
-    const auto=t-cycle+20.13;
+    const auto=t-elapsed+24.42;
     const event=mode===2?next:mode===0?auto:-1;
     if(last>=0&&last<event&&t>=event&&event-lightning>7.5&&state.overcast>.65){
       lightning=event;
-      state.flashSide=(frontsSeen++&1)?1:-1;
+      state.flashSide=(frontsSeen++&1)?-1:1;
       thunder=event+1.85;
       next=event+12.73+1.917*Math.cos(event);
     }
@@ -131,11 +153,21 @@ export function createClimate(emit){
     const bow=mode?Number(mode===3):band(20.89,27.53,34.08,42.79,cycle);
     const late=mode?Number(mode===4):band(33.48,43.19,49.7,59.67,cycle);
     const sunset=late*(1.-bow);
-    const heading=mix(mix(Math.atan2(-.31,.73),Math.atan2(.822,.27),bow),Math.atan2(-.615,.78),sunset);
-    const ratio=mix(mix(.06929308,.47697126,bow),2.14743246,sunset);
-    const dir=mix(Math.atan2(base.sunZ,-base.sunX),heading,ramp(.083,4.92,age));
+    // The low sun crosses the crown before it reaches the reeds.
+    // All solar receivers and shadow projections share this same vector.
+    // During the compressed evening turn the sun first crosses high
+    // overhead. Its long, grazing path only begins after the shower.
+    // Moving both at full speed would cast the same cloud twice.
+    const clockwise=mode?sunset:band(32.7,44.5,50.46,59.84,cycle);
+    const climb=mode?0:band(32.03,38.836,51.61,58.54,cycle);
+    const bearing=mode?bow:band(20.89,27.53,44.5,44.78,cycle);
+    const baseline=cinema?Math.atan2(-.197,.902):Math.atan2(-.31,.73);
+    const heading=mix(mix(baseline,Math.atan2(.743,.471),bearing),-.913,clockwise);
+    const level=mix(mix(cinema?.427:.06929308,.47697126,bearing),.311,climb);
+    const ratio=mix(level,1.412,mode?sunset:band(39.71,42.8,50.46,58.46,cycle));
+    const dir=mix(Math.atan2(base.sunZ,-base.sunX),heading,ramp(.083,6.19,age));
     const old=Math.log(Math.hypot(base.sunZ,base.sunX)/base.sunY);
-    const length=Math.exp(mix(old,ratio,ramp(.06,5.75,age)));
+    const length=Math.exp(mix(old,ratio,ramp(.06,7.28,age)));
     const vertical=1/Math.sqrt(1+length*length);
     state.sunX=-Math.cos(dir)*length*vertical;
     state.sunY=vertical;
@@ -148,7 +180,13 @@ export function createClimate(emit){
     const natural=clamp(windAt(t)*lull+state.squall*(.767+.119*Math.sin(3.15*t)),.182,1.65);
     state.wind=mix(natural,1.65,state.gust);
     if(t<last)state.cloudTime=t;
-    else state.cloudTime+=(preview+Math.max(0,t-Math.max(0,last)))*(.74+.23*state.wind+.437*state.squall);
+    else {
+      const delta=Math.max(0,t-Math.max(0,last));
+      const past=(t-delta)%weatherSpan;
+      const travel=cycle-phase(past)+(elapsed<past?60:0);
+      const rate=mode?delta:mix(travel,delta,.081+.229*ramp(38,56,cycle));
+      state.cloudTime+=(preview+rate)*(.74+.23*state.wind+.437*state.squall);
+    }
     last=t;
     return state;
   }

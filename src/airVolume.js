@@ -1,3 +1,4 @@
+import {cinema} from './edition.js';
 import * as T from 'three';
 import {cloudFieldGLSL} from './cloudLight.js';
 import {canopyGLSL} from './canopyLight.js';
@@ -12,7 +13,7 @@ uniform vec4 frame,skyLight,gustLight,source;
 uniform vec3 lightEvent,uWorldSun;
 uniform mat4 eyeToWorld;
 uniform float aspect,time,fidelity,wind,atmosClock;
-uniform sampler2D zMap;
+uniform sampler2D zMap,cloudDepth;
 uniform highp sampler3D aerosol;
 uniform ivec2 strata;
 ${cloudFieldGLSL}
@@ -48,7 +49,7 @@ void main(){
   float squall=.25+.62*rain+.31*wet;
   float wi=clamp(1.-.996*over,0.,1.);
   float irradiance=wi*(.514+.486*wi)*(1.+sunbreak*.237+gold*.246);
-  bool castsWing=birds[0].w+birds[1].w>.001;
+  bool castsWing=birds[0].w+birds[1].w+birds[2].w>.001;
   vec3 result=vec3(0.);
   // Dew, seed dust and spray in the first few metres. The visible volume
   // ends at scene geometry, even when panning through the viewfinder.
@@ -82,6 +83,12 @@ void main(){
     float local=.00035+.0017*rain+(.00058+.00242*squall)*mist;
     local+=bank*(.00039+.00083*high+.00184*wet);
     local+=advection*.012+pollen*(.00095+.017*gustLight.z)*(1.-rain);
+    ${cinema?`
+    float lift=(.4+.6*high)*(.67+.45*wet);
+    float lowDust=(1.-smoothstep(1.22,3.51,p.y))*(.51+.49*smoothstep(.29,.67,f));
+    float suspended=(.00016+.0014*pollen+.00072*bank)*lift;
+    local+=(suspended+.0024*lowDust*pollen+.0014*bank*lowDust)*wi;
+    `:''}
     float lit=1.;
     if(wi>.09){
       float d=cloudDirect(p);
@@ -90,14 +97,24 @@ void main(){
       lit=(.07+.93*d)*(1.-shade)*(1.-.937*wing);
     }
     float power=(.95+pollen*.47)*nearPower;
+    ${cinema?`
+    float rim=1.-smoothstep(.17,.49,abs(lit-.63));
+    power*=.74+.99*pollen+.24*rim;
+    local+=.0042*rain*bank*(.21+.79*f)*mist;
+    `:''}
     scatter(result,local*density*stepSize*path,lit,power);
   }
   // Atmospheric perspective over the rolling field. All distances here
   // are world distances, not a screen-space radial blur. Warm shafts
   // pass through moving haze below the cloud, and the same light can
   // reach the crown of the hill before the ground behind it.
-  float maxT=min(depth,184.);
-  float hLimit=axis.y>.0001?(32.-eye.y)/axis.y:axis.y<-.0001?(.1-eye.y)/axis.y:330.;
+  // The nearest optical interface, in metres along this ray, arrives
+  // from the same volume rendered above the terrain. Moist air behind
+  // that interface cannot veil the cloud in front of it.
+  vec2 cloud=texture2D(cloudDepth,v).zw;
+  float ceiling=mix(205.,820.*cloud.x*cloud.x/path,smoothstep(.199,.804,cloud.y));
+  float maxT=min(min(depth,184.),ceiling);
+  float hLimit=axis.y>.0001?(48.-eye.y)/axis.y:axis.y<-.0001?(.1-eye.y)/axis.y:330.;
   maxT=min(maxT,hLimit);
   float first=17.5;
   if(maxT>first){
@@ -115,12 +132,18 @@ void main(){
     vec2 parity=mod(pixel,2.);
     float offset=(parity.x+parity.y*2.+fract(jitter*3.132+.317))*.25;
     float footprint=clamp(log2(max(1.,ds*.624)),.29,2.26);
-    float vapourHeight=15.4-5.72*over;
+    footprint=max(footprint,uPenumbra);
+    float vapourHeight=mix(14.6,23.4,smoothstep(.036,.646,over));
     float weather=.21+1.44*rain+.48*wet;
     float humidity=smoothstep(.041,.72,.61*wet+.82*rain);
     float visible=(.61*sqrt(irradiance)+.39*irradiance)*(1.-.46*clearing);
     float rainLight=humidity*smoothstep(.32,.96,sunbreak)*(1.-gold);
-    float gapPower=visible*(.79+5.86*humidity+3.18*rainLight)*(.49+.51*hg);
+    // Direct light through actual breaks is attenuated by the local
+    // optical depth. Don't attenuate it again by the global cloud cover.
+    float sunDisk=(.811+.189*visible)*(1.-.946*smoothstep(.78,1.,over));
+    // The leading drizzle carries fewer droplets than the warm mist
+    // breaking up behind it. The ray can reach the crop in both cases.
+    float gapPower=sunDisk*(.553+.887*humidity+1.036*rainLight)*(.49+.51*hg);
     float clearPower=rayPower*(.486-.179*split+.084*clearing);
     for(int i=0;i<56;i++){
       if(i>=strata.y)break;
@@ -131,6 +154,7 @@ void main(){
       if(p.y>=vapourHeight*1.48)break;
       float range=-p.z;
       float fade=smoothstep(17.5,41.,range)*(1.-smoothstep(135.,185.,range));
+      if(fade<=0.)continue;
       vec2 uv=cloudFoot(p);
       vec4 column=textureLod(uCloudPrint,uv,footprint);
       float roof=column.g*45.;
@@ -151,23 +175,46 @@ void main(){
       float shelf=exp(-.00166*(range-87.)*(range-87.));
       float drizzle=(.00029+.00082*weather)*(.29+.942*shelf);
       float moist=drizzle*layer*(.28+.72*soft)*(1.+column.a*.51);
-      float under=exp(-.00118*(range-71.)*(range-71.));
+      float under=exp(-.00091*(range-73.)*(range-73.));
       float haze=under*(.189+.84*humidity)*layer;
       // Extinction in suspended rain also darkens the veiled landscape
       // between the illuminated paths. It never brightens the whole sky.
-      float sigma=fade*fog*(ground+moist+.00417*haze);
+      float sigma=fade*fog*(ground+moist+.00343*haze);
+      ${cinema?`
+      // Suspended field dust settles in the hollows. At a grazing
+      // angle more lit air lies between us and the hill across the valley.
+      sigma+=fade*(.00011+.00057*slope)*(.41+.59*fog)*layer*wi;
+      `:''}
+      ${cinema?`
+      // Wind shears falling water through a column of varying depth.
+      // Sample its tilted volume, not a run of vertical screen streaks.
+      if(humidity>.043){
+        vec3 bandP=(p-vec3(atmosClock*.821,.183*atmosClock,.3*atmosClock));
+        bandP.x+=.426*p.y+.54*air.x;
+        vec3 driftRain=flow(bandP*vec3(.137,.043,.095));
+        float sheet=smoothstep(.38,.73,.56*driftRain.g+.44*wetAir+.22*(column.a-.13));
+        float trough=1.-smoothstep(1.43,5.67,p.y+2.*(air.y-.37));
+        float veil=sheet*(.58+1.04*trough)*(.41+.59*humidity);
+        sigma+=humidity*fade*(.00032+.0029*veil)*layer;
+      }
+      `:''}
       // A cool cloud shadow can be fringed by very bright, moist air.
       // Measure incident light against the surrounding ~25 m of cloud.
       // Prefer a patch of sun under a torn edge over an open blue sky.
       float brokenSun=0.;
       if(split>.001&&column.r>.146&&soft>0.){
-        brokenSun=split*lightGap(uv,column.r);
+        float windowLight=lightGap(uv,column.r);
+        brokenSun=split*windowLight*mix(.76+.32*windowLight,.68+.41*wetAir,clearing);
       }
       // Tall, patchy veils of condensate hang beneath the passing
       // front. A grazing source reveals them before the first rain.
       // Light reaches the vapour from the very same opening as the
       // crop. Only the moisture field can change optical thickness.
-      float sun=soft*(clearPower+brokenSun*gapPower);
+      float gapFace=(1.-smoothstep(.552,1.21,p.y/vapourHeight+.251*(wetAir-.5)));
+      float sun=soft*(clearPower+brokenSun*gapPower*gapFace*(1.+.296*wetAir));
+      ${cinema?`
+      sun+=soft*visible*hg*(.114+.36*smoothstep(.41,.87,gap))*(1.-.41*humidity);
+      `:''}
       scatter(result,sigma*path*ds,gap,sun);
     }
   }
@@ -242,7 +289,7 @@ export function createAirVolume(renderer,quad,uniforms,vertexShader){
   denoiser.frustumCulled=false;
   target.texture.name='In-scattering and transmittance';
   Object.assign(uniforms,{airSheet:{value:target.texture},airExtent:{value:extent},
-    volumeGain:strength,atmosClock:{value:0},strata:{value:strata},aerosol:{value:null}});
+    volumeGain:strength,cloudDepth:{value:null},atmosClock:{value:0},strata:{value:strata},aerosol:{value:null}});
   const sheet=new T.Mesh(quad,new T.ShaderMaterial({uniforms,depthWrite:false,depthTest:false,
     toneMapped:false,vertexShader,fragmentShader:medium}));
   sheet.frustumCulled=false;
@@ -255,12 +302,17 @@ export function createAirVolume(renderer,quad,uniforms,vertexShader){
   }
   function draw(w){
     uniforms.atmosClock.value=w.cloudTime??uniforms.time.value;
+    // Both fullscreen passes write RGBA unconditionally, including
+    // clear air. Neither target has depth or a dependence on its past.
+    const auto=renderer.autoClear;
+    renderer.autoClear=false;
     renderer.setRenderTarget(scratch);
     renderer.render(sheet,cam);
     renderer.setRenderTarget(target);
     renderer.render(denoiser,cam);
+    renderer.autoClear=auto;
   }
   return {resize,draw,compile:()=>{renderer.compile(sheet,cam);renderer.compile(denoiser,cam)},target,strata,
-    bind:volume=>{uniforms.aerosol.value=volume},
+    bind:(volume,ceiling)=>{uniforms.aerosol.value=volume;uniforms.cloudDepth.value=ceiling},
     get strength(){return strength.value},set strength(v){strength.value=v}};
 }

@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Duck Hunter · A / B</title>
+<!-- license -->
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#f3ead8;--straw:#e7bd79;--faded:#afb9ac;--line:#354038;--night:#101712}
+body{margin:0;background:var(--night);color:var(--ink);font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+button,a,select{font:inherit;color:inherit;cursor:pointer;text-decoration:none;border:0;background:none;padding:0;touch-action:manipulation}
+button,a{transition:color .15s,background .15s}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--straw);outline-offset:3px}
+main{margin:auto;width:min(96vw,max(880px,calc((100svh - 191px)*16 / 9)));padding:0 0 16px}
+header,nav,.actions,.brand,.switch,.bar,footer,.links{display:flex;align-items:center}
+header,footer,.bar{justify-content:space-between;gap:12px}
+header{height:72px}
+.brand{gap:14px}
+.logo{width:46px;height:40px;color:var(--straw)}
+h1{font:500 28px/1 Georgia,"Times New Roman",serif;letter-spacing:.2px;margin:0;white-space:nowrap}
+.tag{font-size:11px;letter-spacing:.18em;color:var(--faded);padding:2px 0 2px 16px;margin-left:4px;border-left:1px solid var(--line)}
+.actions{gap:9px}
+select,.play,.switch{background:#1a251e;border:1px solid #445346;border-radius:6px}
+select,.play{height:39px;padding:0 13px;font-size:13px}
+.play{display:inline-flex;align-items:center;gap:10px;font-weight:600}
+[hidden]{display:none!important}
+.play.b{color:#141a14;background:var(--straw);border-color:transparent}
+.play.a:hover,select:hover{background:#304336}
+.play.b:hover{background:#ffe3ae}
+figure{margin:0;--slice:50%;position:relative;aspect-ratio:16/9;width:100%;isolation:isolate;overflow:hidden;background:#1b271f;box-shadow:0 4px 20px #020b054d;border-radius:6px;user-select:none;touch-action:pan-y}
+.layer,.layer img,.layer>div,.cover,.line,input{position:absolute;inset:0}
+.layer img{width:100%;height:100%;object-fit:cover;pointer-events:none}
+.layer>div{transform-origin:var(--origin,50% 50%)}
+.zoom .layer>div{transform:scale(2.25)}
+.layer.left{clip-path:inset(0 calc(100% - var(--slice)) 0 0)}
+.key{position:absolute;bottom:17px;padding:5px 11px;letter-spacing:.08em;background:#0c150fe8;border:1px solid #ffe0a63d;color:var(--ink);font-size:12px;border-radius:4px;pointer-events:none}
+#keyA{left:17px}
+#keyB{right:17px;color:#ffda98}
+.line{pointer-events:none;width:2px;background:#fff8e9;left:var(--slice);transform:translateX(-50%);box-shadow:0 0 9px #16160fa6}
+.knob{display:grid;place-items:center;position:absolute;left:50%;top:50%;width:42px;height:42px;border-radius:50%;transform:translate(-50%,-50%);border:2px solid #fff8ea;background:#19221bbd;box-shadow:0 3px 12px #0106014d}
+.knob svg{width:24px;height:18px}
+input{width:100%;height:100%;cursor:ew-resize;opacity:0;margin:0}
+input::-webkit-slider-thumb{appearance:none;width:1px;height:100%}
+input:focus-visible~.line .knob{outline:3px solid var(--straw)}
+.solo .line,.solo #keyA,.base #keyB{display:none}
+.base #keyA{display:block}
+#tabbar{gap:5px;overflow-x:auto;scrollbar-width:thin}
+nav button,.control{color:var(--faded);font-size:13px;padding:7px 10px;white-space:nowrap;border-radius:4px}
+nav button[aria-pressed=true]{background:#28362b;color:#f9d393}
+nav button:hover,.control:hover{color:white}
+.bar{min-height:64px}
+.links{gap:12px}
+.switch{padding:2px;gap:1px}
+.switch button{padding:3px 13px;font-size:13px;white-space:nowrap;border-radius:4px}
+.switch button[aria-pressed=true]{color:#101712;background:var(--ink)}
+.control{display:grid;place-items:center;min-width:30px;padding:4px}
+.control svg{width:18px;height:18px}
+footer{border-top:1px solid var(--line);padding-top:14px;font-size:12px;color:var(--faded)}
+footer small{font:italic 13px Georgia,serif;white-space:nowrap}
+#hint{margin:0}
+#lang{color:#d2d8cc;font-size:12px;padding:6px}
+.plates{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);gap:2px;background:var(--night)}
+.plates section{position:relative;overflow:hidden}
+.plates img{object-fit:contain;background:#101712}
+.plates label{position:absolute;right:5%;bottom:5%;font-size:clamp(10px,1vw,16px);font-weight:600;text-shadow:0 1px 4px #000;color:white}
+figure:fullscreen{margin:auto;border-radius:0;width:min(100vw,177.7778vh);height:min(56.25vw,100vh)}
+figure:fullscreen .layer{inset:0}
+@media(max-width:1090px){
+ .bar{flex-wrap:wrap;justify-content:center;gap:5px;padding:10px 0}
+ header{height:66px}.brand{gap:9px}.tag{display:none}
+ nav button{padding:7px 9px}
+}
+@media(max-width:730px){
+ main{width:100%;padding:0 0 14px}
+ header{padding:12px;flex-wrap:wrap;justify-content:center;gap:13px;height:auto}
+ h1{font-size:23px}.logo{width:37px;height:30px}
+ select,.play{font-size:12px;padding:0 10px;height:36px}.actions{gap:6px}
+ footer{flex-direction:column;align-items:center;text-align:center;padding:10px 12px}
+ .bar{flex-direction:column;gap:11px}
+ #tabbar{max-width:100%;padding:0 8px;flex-wrap:wrap;justify-content:center}
+ nav button{padding:6px 9px}
+ .links{width:100%;justify-content:center}.switch button{padding:5px 20px}
+ .key{bottom:7px;padding:2px 6px;font-size:10px}#keyA{left:7px}#keyB{right:7px}
+ .knob{width:32px;height:32px}
+ figure{border-radius:0}
+ .plates label{font-size:9px;bottom:4%}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 52 44" fill="currentColor" aria-hidden="true"><path d="M1 10Q12 20 15.4 20.6L5 10.8 18 19 9 8Q20 14 26 18L31 20.2 38 15Q40 12.1 43.1 13L45 14.4 51.5 14.9Q50.6 16.4 45 16.6L41 18Q36.8 25 29.4 28L21.4 29.8 9.3 36.5 11.6 32.8 6 33.8 13.1 27Q10 24 1 10ZM41.6 14.5A.72.72 0 1 0 43.04 14.5A.72.72 0 1 0 41.6 14.5M24 15 33 5 32 9 39 1 36 10 31 17Z" fill-rule="evenodd"/></svg>
+    <h1>Duck Hunter</h1><span class="tag" id="tag"></span>
+  </div>
+  <div class="actions">
+    <select id="mode"><option value=""></option><option value="pairs"></option><option value="trios"></option></select>
+    <a id="playA" class="play a" href="Duck-Hunter-A.html?matched"></a>
+    <a id="playB" class="play b" href="Duck-Hunter-B.html?matched"></a>
+  </div>
+</header>
+<figure id="screen">
+  <div class="layer" id="new"><div></div></div>
+  <div class="layer left" id="old"><div></div></div>
+  <div id="keyA" class="key"></div><div id="keyB" class="key"></div>
+  <input id="position" type="range" value="50" min="0" max="100" step=".1">
+  <div class="line"><span class="knob"><svg viewBox="0 0 24 18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"><path d="M8.7 4 3.5 9l5.2 5M15.3 4l5.2 5-5.2 5"/></svg></span></div>
+</figure>
+<div class="bar">
+  <nav id="tabbar"></nav>
+  <div class="links">
+    <div class="switch"><button id="a">A</button><button id="split"></button><button id="b">B</button></div>
+    <button class="control" id="detail">1×</button>
+    <button class="control" id="full"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 8V2h6m4 0h6v6m0 4v6h-6m-4 0H2v-6"/></svg></button>
+    <button id="lang"></button>
+  </div>
+</div>
+<footer><p id="hint"></p><small>Duck Hunter by N1n3VASthR33H</small></footer>
+</main>
+<script>
+'use strict';
+const $=s=>document.getElementById(s);
+const frames=/* photographs */;
+const keys=['flight','trio','single','proud','squall','storm','shower','sunset','guide'];
+const labels=[
+  ['晴空','三鸭同屏','单衔','双衔','云下','暴雨','太阳雨','夕照','鸭种'],
+  ['Day','Trio','Single','Double','Squall','Storm','Sunshower','Sunset','Species']
+];
+const species=[
+  ['绿头鸭 · 雄','绿头鸭 · 雌','绿翅鸭','针尾鸭','鹊鸭','红头潜鸭'],
+  ['Mallard · Drake','Mallard · Hen','Common teal','Northern pintail','Goldeneye','Redhead']
+];
+const reference=[[.74,.23],[.6,.27],[.5,.42],[.5,.43],[.35,.4],[.62,.34],[.64,.44],[.4,.4],[.5,.5]];
+let en=+!navigator.language.toLowerCase().startsWith('zh'),index=0;
+const screenEl=$('screen'),slider=$('position');
+function setPosition(value){
+  slider.value=value;
+  const x=+slider.value;
+  screenEl.style.setProperty('--slice',x+'%');
+  screenEl.classList.toggle('solo',x===0||x===100);
+  screenEl.classList.toggle('base',x===100);
+  for(const key of ['a','split','b'])$(key).setAttribute('aria-pressed',String(key===(x===0?'b':x===100?'a':'split')));
+}
+function setOrigin(x,y){screenEl.style.setProperty('--origin',(100*x)+'% '+(100*y)+'%')}
+function detail(){
+  $('detail').textContent=screenEl.classList.toggle('zoom')?'2.25×':'1×';
+  setOrigin(...reference[index]);
+}
+function show(k){
+  index=k;
+  if(screenEl.classList.contains('zoom'))detail();
+  $('detail').setAttribute('aria-label',en?'Zoom detail':'放大细节');
+  const guide=k===8;
+  for(const [i,side] of ['A','B'].entries()){
+    const el=$(i?'new':'old').firstElementChild;
+    el.replaceChildren();
+    if(guide){
+      const grid=document.createElement('div');
+      grid.className='plates';
+      for(let j=0;j<6;j++){
+        const tile=document.createElement('section'),img=document.createElement('img'),caption=document.createElement('label');
+        img.src=frames[side]['plate'+j];
+        img.alt=caption.textContent=species[en][j];
+        tile.append(img,caption);grid.append(tile);
+      }
+      el.append(grid);
+    }else{
+      const img=new Image();
+      img.src=frames[side][keys[k]];
+      img.alt=side+' · '+labels[en][k];el.append(img);
+    }
+  }
+  [...$('tabbar').children].forEach((btn,i)=>btn.setAttribute('aria-pressed',String(i===index)));
+  $('hint').textContent=guide?
+    ['同一距离、同一姿态。绿翅鸭的模型缩放为雄绿头鸭的 70%。','Same range and pose. The teal is scaled to 70% of the mallard drake.'][en]:
+    ['拖动分界线对比同一帧。按 A 或 B 切换整幅，空格恢复对照。','Drag to compare matched frames. Press A or B for the full frame and Space to compare.'][en];
+}
+function translate(){
+  document.documentElement.lang=en?'en':'zh-CN';
+  $('tag').textContent=en?'FIELD STUDY   /   A + B':'同帧画质对照';
+  $('keyA').textContent=en?'A   Original lighting':'A  原版光影';
+  $('keyB').textContent=en?'B   New lighting':'B  新版光影';
+  $('split').textContent=en?'Split':'对照';
+  $('lang').textContent=en?'中文':'EN';
+  $('mode').setAttribute('aria-label',en?'Game mode':'试玩模式');
+  const modes=en?['Full round','Pairs only','Trios only']:['普通模式','双鸭练习','三鸭练习'];
+  modes.forEach((label,i)=>$('mode').options[i].textContent=label);
+  for(const id of ['A','B'])$('play'+id).textContent=(en?'Play ':'试玩 ')+id;
+  slider.setAttribute('aria-label',en?'Wipe comparison':'同帧分界线');
+  $('detail').title=en?'Inspect detail':'放大细节';
+  $('full').title=en?'Fullscreen':'全屏';
+  $('full').hidden=!document.fullscreenEnabled;
+  $('full').setAttribute('aria-label',$('full').title);
+  $('tabbar').replaceChildren();
+  labels[en].forEach((title,k)=>{
+    const btn=document.createElement('button');btn.textContent=title;
+    btn.onclick=()=>show(k);$('tabbar').append(btn);
+  });
+  show(index);
+}
+function link(){
+  const mode=$('mode').value;
+  for(const id of ['A','B'])$('play'+id).href='Duck-Hunter-'+id+'.html?matched'+(mode?'&'+mode:'');
+}
+$('mode').onchange=link;
+$('a').onclick=()=>setPosition(100);
+$('b').onclick=()=>setPosition(0);
+$('split').onclick=()=>setPosition(50);
+$('detail').onclick=detail;
+$('lang').onclick=()=>{en=1-en;translate()};
+$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():screenEl.requestFullscreen();
+slider.oninput=()=>setPosition(slider.value);
+screenEl.onpointermove=e=>{
+  if(!screenEl.classList.contains('zoom')||e.buttons)return;
+  const r=screenEl.getBoundingClientRect();
+  setOrigin((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);
+};
+document.addEventListener('keydown',e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey||e.target.tagName==='SELECT')return;
+  const key=e.key.toLowerCase();
+  if(key==='a'||key==='b')$(key).click();
+  else if(key===' '&&e.target.tagName!=='BUTTON')$('split').click();
+  else if(key==='z')detail();
+  else if(+key>=1&&+key<=9)show(+key-1);
+  else return;
+  e.preventDefault();
+});
+addEventListener('pageshow',()=>{link();setPosition(slider.value)});
+translate();setPosition(50);link();
+</script>
+</body>
+</html>

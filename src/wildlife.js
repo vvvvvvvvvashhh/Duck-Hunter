@@ -220,7 +220,7 @@ export function createWildlife(scene,grove){
     }
   }
 
-  function update(t,dt,{wind=.55,aspect=.8,dogX=0,dogZ=-4.05,rise=0,carry=0,run=0,demo=true,weather}={}){
+  function update(t,dt,{wind=.55,aspect=.8,dogX=0,dogZ=-4.05,ownerCall=0,pet=0,rise=0,carry=0,run=0,demo=true,weather}={}){
     const rain=weather?.rain??0,gold=weather?.gold??0,wet=weather?.wet??0;
     const squall=weather?.squall??0,sunbreak=weather?.sunbreak??0,rainbow=weather?.rainbow??0;
     sky.keyDirection.value.set(weather?.sunX??-.73,weather?.sunY??.74,weather?.sunZ??-.31).normalize();
@@ -280,7 +280,12 @@ export function createWildlife(scene,grove){
       eyeX=ready?damp(eyeX,dogX,3.9,dt):dogX;
       eyeZ=ready?damp(eyeZ,dogZ,4.6,dt):dogZ;
       route(tip,aspect);
-      if(close)greet(visitOrigin,aspect,tip);
+      if(close){
+        probe.copy(visitOrigin);
+        const occupied=clamp((ownerCall||0)+.83*pet);
+        probe.x+=.127*occupied;probe.y+=.21*occupied;
+        greet(probe,aspect,tip);
+      }
       position(u,p);
       position(u-.021,before);position(u+.021,after);
       if(touched){

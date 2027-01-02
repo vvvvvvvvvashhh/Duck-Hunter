@@ -114,7 +114,7 @@ export function createFieldGuide(lang,touch){
   function keydown(e){
     if(overlay.hidden)return false;
     if(e.code==='Tab'){
-      const items=Array.from(overlay.querySelectorAll('button,select')).filter(el=>el.getClientRects().length);
+      const items=Array.from(overlay.querySelectorAll('button:enabled,select,input:enabled')).filter(el=>el.getClientRects().length);
       const start=e.shiftKey?0:items.length-1;
       if(document.activeElement===items[start]){
         e.preventDefault();

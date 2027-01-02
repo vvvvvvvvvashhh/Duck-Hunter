@@ -1,3 +1,5 @@
+import {gustBand} from './gust-band.js';
+import {cinema} from './edition.js';
 import * as THREE from 'three';
 import {cloudFieldGLSL} from './cloudLight.js';
 
@@ -266,6 +268,7 @@ export function gradeCrevices(geometry) {
 }
 
 const wind = /* glsl */ `
+  ${gustBand}
   uniform float uClock, uBush;
   uniform vec4 uBend, uFlow, uWater;
   uniform sampler2D uAir;
@@ -292,12 +295,28 @@ const wind = /* glsl */ `
     // carry it over the lower, heavier bough. Depth matters on the lee.
     float surge=state.sway.y*(.45*air.x-.49*air.y+.18*state.sway.w);
     float tip=state.sway.y*compliance*(.085+.029*compliance)*stroke;
-    float shift=lean+tip+state.water.z*compliance*(.018+.019*air.y);
+    vec3 stand=(modelMatrix*vec4(p,1.)).xyz;
+    float front=gustBand(stand.xz,state.time-.39+.27*compliance+.061*p.y);
+    // A cane rolls over in the gust, springs past neutral on release,
+    // then damps out. Drive the flexible shaft as well as its leaves.
+    // Anchor the trunk. Exposed bough and thorn leaders carry more sail.
+    float extension=smoothstep(.56,1.66,length(p.xz));
+    float sail=mix(.38,1.,max(extension,uBush))*smoothstep(.25,.79,h);
+    sail*=.81+.19*air.y;
+    float flex=sail*(.546+.269*compliance+.146*h);
+    float gust=front*(1.-.45*state.water.z);
+    float carry=state.sway.x*(.19+.29*air.x)+state.flow.z+.53*state.flow.w;
+    float bow=flex*(.182*gust+(.091+.044*uBush)*carry);
+    float shift=lean+tip+bow+state.water.z*compliance*(.018+.019*air.y);
+    shift+=front*(.186*compliance+.093*h2)*(.64+.38*state.sway.y);
     shift-=state.water.z*.60*max(0.,shift-.248);
     float sag=clamp(p.x+.12,-.75,1.1)*.21+.06;
     float roll=state.sway.w*.30+.54*air.y-.26*air.z;
     vec3 drift=vec3(shift,-shift*sag+.017*compliance*air.z*state.sway.z,
                     lean*roll+.071*state.sway.y*compliance*roll+.092*surge*(.28*h2+compliance));
+    drift.y-=bow*(.19+.51*max(.0,p.x))+.069*gust*flex;
+    drift.z+=bow*(.23+.46*state.sway.w)+flex*.049*state.flow.w;
+    air.z+=flex*(.72*front+.49*carry);
     drift.y-=state.water.x*(.019+.022*state.water.y)*(.23*h2+.88*compliance*compliance);
     shake=0.;
     if(uHits>0 && compliance>0. && state.time==uClock) {
@@ -337,22 +356,10 @@ const sunLight = cloudFieldGLSL + /* glsl */ `
   uniform sampler2D uAir,treeFilm;
   varying vec3 vRest, vEye, vSolar, vWorld;
   float sat(float x){return clamp(x,0.,1.);}
-  uniform sampler2D uGroveSky,uGrovePast;
-  uniform vec2 uSkyDomain,uSkyLag;
-  uniform vec4 uSkyMix;
-  // Probe a broad lobe of the actual cloud above the open valley.
-  // A leaf sees the sky from its own position, not from the camera.
-  // Filter the illumination much more widely than a reflected highlight.
   float cloudWindow(vec3 r){
-    vec2 ray=vec2(.48*r.x,.032+.321*max(0.,r.y));
-    vec3 offset=vWorld-cameraPosition;
-    vec2 q=ray+(offset.xy+ray*offset.z)/77.;
-    q.x-=uSkyLag.y;
-    vec2 uv=q/uSkyDomain+vec2(.5,0.);
-    float lod=max(1.,log2(float(textureSize(uGroveSky,0).y)*.126));
-    vec4 sky=textureLod(uGroveSky,uv,lod);
-    if(uSkyMix.w<.999)sky=mix(textureLod(uGrovePast,uv-vec2(uSkyMix.y,0.),lod),sky,uSkyMix.w);
-    return clamp(1.19-.88*sky.g+.95*sky.r+.43*sky.b+.26*sky.a,.37,1.32);
+    // Resolve a wide lobe looking out of the canopy into incident light.
+    vec3 skyPatch=vWorld+vec3(23.*r.x,0.,18.*r.z);
+    return .39+.58*textureLod(uCloudPrint,cloudFoot(skyPatch),4.).r;
   }
   // A leaf is a translucent blocker. Filter its coverage separately from
   // depth to preserve openings where the wind separates two sprays.
@@ -368,14 +375,14 @@ const sunLight = cloudFieldGLSL + /* glsl */ `
     vec2 uv=vec2(.25+.5*uBush,.5)+vec2(.25,.5)*vSolar.xy;
     float d=.5+.5*vSolar.z;
     float edge=1.-smoothstep(.94,.99,max(abs(vSolar.x),abs(vSolar.y)));
-    float contact=occluder(uv,d,.56,.018,.061);
+    float contact=occluder(uv,d,.44,.014,.056);
     float volume=occluder(uv,d,2.35,.047,.164);
     #ifdef BARK
       float cover=mix(contact,volume,.32);
       float light=1.-min(.95,cover*1.14);
     #else
-      float cover=mix(contact,volume,.38);
-      float light=(1.-min(.961,cover*1.05))*(.53+.47*smoothstep(.012,.49,sky));
+      float cover=mix(contact,volume,.26);
+      float light=(1.-min(.961,cover*1.05))*(.38+.62*smoothstep(.018,.57,sky));
     #endif
     // The light-space pass may sleep in deep overcast. Cross-fade
     // before that cut so a changing sky cannot switch a shadow on or off.
@@ -451,7 +458,7 @@ export function timberMaterial(uniforms, twig = false) {
           vec3 front=normalize(V-N*dot(V,N));
           vec3 tube=front*wrap+N*vUV.x;
           float light=.06+.94*max(0.,dot(tube,uRay));
-          vec3 rgb=base * (direct*vec3(1.84,1.51,1.24)*light*uBeam.rgb
+          vec3 rgb=base * (direct*vec3(2.47,2.06,1.62)*light*uBeam.rgb
                    + vec3(.25,.28,.27)*(.14+.88*sky)*(.33+.67*wrap)*uSkylight.rgb);
           rgb*=1.-.192*uWater.x;
           float openSky=smoothstep(.27,.98,uSkylight.w)*sky;
@@ -459,8 +466,8 @@ export function timberMaterial(uniforms, twig = false) {
           rgb+=uReflection*uWater.x*(.005+.051*sky)*max(.0,tube.y);
         #else
           if(dot(N,V)<0.) N=-N;
-          vec4 large=texture2D(uBark,vUV*vec2(.80,.56));
-          vec4 fine=texture2D(uBark,vUV*vec2(1.96,1.73) + .017*large.rg);
+          vec4 large=texture2D(uBark,vUV*vec2(.80,.56),-.41);
+          vec4 fine=texture2D(uBark,vUV*vec2(1.96,1.73) + .017*large.rg,-.54);
           vec4 ridge=texture2D(uBark,vUV*vec2(.389,.27)+vec2(.319,.175));
           vec3 dx=dFdx(vWorld);
           vec3 dy=dFdy(vWorld);
@@ -481,16 +488,21 @@ export function timberMaterial(uniforms, twig = false) {
           base=mix(base,vec3(.412,.273,.168),smoothstep(.48,1.0,relief)*.65+young*.21);
           float lichen=smoothstep(.646,.849,.67*ridge.a+.51*large.a+.22*fine.a-.32*young);
           base=mix(base,vec3(.247,.224,.145),lichen*.67);
-          base *= .068+relief*(.814+1.49*relief);
+          base *= (.049+relief*(.616+1.95*relief))*(1.-.57*uBush);
           float under=smoothstep(.213,.58,vWorld.y);
           float skyFactor=(.25+.75*sky)*(.69+.68*max(n.y,0.));
           // Cool open sky between forks, a narrower amber return from
           // the meadow below. Both attenuate inside the root junctions.
           float skyWrap=sat(.34+.46*N.y+.19*N.z);
           float grassWrap=sat(.49-.34*N.y+.19*N.z);
-          vec3 indirect=vec3(.294,.421,.628)*(skyFactor+.243*skyWrap) +
-                        vec3(.29,.167,.072)*grassWrap*(.61+.64*sky);
-          indirect*=mix(.211,1.,under)*(.87+.33*max(n.y,0.));
+          vec3 indirect=vec3(.358,.493,.675)*(skyFactor+.243*skyWrap) +
+                        vec3(.346,.214,.131)*grassWrap*(.61+.64*sky);
+          indirect*=mix(.211,1.,under)*(.86+.48*max(n.y,0.));
+          // Diffuse sky inside the high split. Very small crevices
+          // remain dark even when the whole buttress faces the opening.
+          float plate=smoothstep(.21,.71,relief+.34*large.b-.12);
+          float lip=max(0.,dot(n,vec3(-.49,.58,.62)));
+          indirect+=vec3(.53,.484,.38)*lip*plate*under*(.21+.81*sky)*ao;
           float film=0.,runnel=0.;
           if(uWater.x>.0001) {
             // Rain follows the grain and is retained by the deeper grooves.
@@ -517,7 +529,7 @@ export function timberMaterial(uniforms, twig = false) {
           float ground=smoothstep(.14,.73,vWorld.y)*(1.-smoothstep(1.64,2.51,vWorld.y));
           float returnLight=sat(.17+.70*dot(N,uRay)+.31*n.y+.56*sky);
           indirect+=vec3(.69,.41,.226)*returnLight*(ground+.39)*
-                     smoothstep(.28,.79,ao)*(.49+.66*relief)*uBeam.rgb*(1.-.64*brokenShade);
+                     smoothstep(.24,.76,ao)*(.41+1.23*relief)*uBeam.rgb*(1.-.64*brokenShade);
 
           // Bark plates stand proud of the cork. Their upward lips can
           // catch the same low sun that projects the moving foliage here.
@@ -531,14 +543,14 @@ export function timberMaterial(uniforms, twig = false) {
             float end=smoothstep(.23,.53,vWorld.y)*(1.-.82*smoothstep(1.72,2.82,vWorld.y));
             float exposed=(.81+.19*smoothstep(.14,.71,direct))*
               groveGain*(1.-.73*facing)*(.46+.54*smoothstep(.035,.59,direct));
-            indirect+=light*end*vec3(4.51,3.02,1.72)*(.18+1.22*cork)*exposed*uBeam.rgb;
+            indirect+=light*end*vec3(2.28,1.78,1.09)*(.18+1.22*cork)*exposed*uBeam.rgb;
           }
           float fiber=smoothstep(.26,.68,.77*large.b+.23*ridge.b);
           float parched=smoothstep(.36,.79,relief)*fiber;
           float footing=smoothstep(.207,.32,vWorld.y+.031*large.b);
           float contact=mix(.39,1.,footing)*mix(.58,1.,under);
           float power=mix(.95,1.49,parched)*contact*(1.-.586*facing);
-          vec3 key=vec3(7.69,5.61,3.46)*uBeam.rgb;
+          vec3 key=vec3(4.87,4.01,3.02)*uBeam.rgb;
           float cloudy=smoothstep(.22,.96,uSkylight.w);
           vec3 rSky=reflect(-V,n);
           float skylobe=0.;
@@ -550,9 +562,13 @@ export function timberMaterial(uniforms, twig = false) {
             float rim=sat(.34+.46*n.x+.57*n.y+.14*n.z);
             float crown=smoothstep(.19,.76,relief+.17*sky);
             float returnSky=(.47+.53*skylobe)*(.14+.86*rim);
-            indirect+=cloudy*vec3(.83,.78,.68)*returnSky*contact*
+            indirect+=cloudy*vec3(.47,.51,.56)*returnSky*contact*
                       (.37+1.24*sky)*(.21+1.19*crown);
           }
+          ${cinema?`
+          float cavity=(1.-smoothstep(.22,.94,sky+.11*relief))*(1.-cloudy);
+          indirect*=1.-.67*cavity;
+          `:''}
           vec3 rgb=base*(indirect*ao*uSkylight.rgb + key*lit*power);
           float hspec=max(0.,dot(normalize(V+uRay),n));
           float sheen=pow(hspec,8.)*.073;
@@ -562,12 +578,19 @@ export function timberMaterial(uniforms, twig = false) {
           if(uWater.x>.0001){
             float reflected=smoothstep(-.18,.54,rSky.y);
             float fresnel=1.-sat(dot(n,V));
-            float wetSky=(.021+.083*fresnel*fresnel+.047*runnel)*reflected;
+            float wetSky=(.008+.046*fresnel*fresnel+.024*runnel)*reflected;
             float bead=cloudy*skylobe*smoothstep(.145,.69,rSky.y+.23*rSky.x);
-            wetSky+=bead*(.068+.099*runnel+.137*fresnel*fresnel)*(.38+fiber);
+            wetSky+=bead*(.017+.044*runnel+.069*fresnel*fresnel)*(.38+fiber);
             rgb+=uReflection*film*ao*wetSky*(.35+.92*sky);
             float gloss=pow(hspec,45.)*(.39+1.17*runnel);
             rgb+=uBeam.rgb*film*lit*(.50+.53*power)*gloss;
+            ${cinema?`
+            // Saturated bark absorbs light below a thin reflective film.
+            // Wet raised fibres catch the sky, crevices remain dark and cool.
+            float saturated=uWater.x*(.28+.72*cloudy);
+            rgb*=mix(vec3(1.),vec3(.639,.721,.819),saturated);
+            rgb+=uReflection*saturated*ao*reflected*(.002+.019*runnel)*(.12+.88*sky);
+            `:''}
           }
         #endif
     ` + finish
@@ -598,13 +621,13 @@ export const bladeMotion = wind + /* glsl */ `
                  +.35*cos(1.63*cycle-iBase.w*1.77+root.z*23.);
     flutter*=state.sway.z*(.28+.61*iAlong.w)*(.93+.51*air.x+.29*air.y);
     flutter+=shake*(.41+1.18*iTone.z);
-    float opening=.32*flutter+state.sway.y*(.35*air.y+.21*air.z);
+    float opening=.408*flutter+state.sway.y*(.35*air.y+.295*air.z);
     // A short downward stroke after a drop lands. The blade slowly
     // bends farther under accumulated water, even as the gust subsides.
     float pulse=fract(state.time*(.61+.89*iTone.y)+iBase.w*1.31);
     float tap=max(0.,1.-abs(pulse-.081)*12.);
     opening-=state.water.x*(.045+.103*iTone.x)+state.water.y*tap*.206;
-    float roll=.43*flutter+.36*air.z*state.sway.z;
+    float roll=.527*flutter+.511*air.z*state.sway.z;
     forward=normalize(a+normalUp*(axisLength*opening));
     vec3 span=b+normalUp*(halfWidth*roll);
     across=normalize(span-forward*dot(span,forward));
@@ -712,7 +735,7 @@ export function leafMaterial(uniforms) {
         // scatter broadly, the thicker and rounder briar blades transmit less.
         hue=smoothstep(.14,.93,hue);
         vec3 cool=mix(vec3(.074,.128,.021),vec3(.069,.124,.023),uBush);
-        vec3 warm=mix(vec3(.369,.344,.059),vec3(.282,.269,.039),uBush);
+        vec3 warm=mix(vec3(.344,.321,.066),vec3(.282,.269,.039),uBush);
         vec3 base=mix(cool,warm,hue)*(.65+.38*age+.26*y);
         if(uDetail>0.) {
           base*=1.+.235*mottling.x+.309*mottling.y;
@@ -730,8 +753,8 @@ export function leafMaterial(uniforms) {
         float sprayLight=smoothstep(.04,.79,sky)*(.19+.81*sideLight);
         float aperture=smoothstep(.06,.73,direct)*smoothstep(.12,.69,sky);
         float opening=sat(.51+.58*dot(vN,uRay)+.08*n.y);
-        float exposure=(.011+.51*sky)*(.68+.32*n.y)*(.56+.73*sideLight);
-        exposure+=cloud*(.029+.154*sky);
+        float exposure=(.008+.39*sky)*(.68+.32*n.y)*(.56+.73*sideLight);
+        exposure+=cloud*(.006+.079*sky);
         exposure*=mix(.92,.77,uBush);
         float upward=sat(.48+.49*n.y);
         vec3 ambient=mix(vec3(1.14,.94,.61),vec3(.756,.94,1.32),upward)*exposure*uSkylight.rgb;
@@ -739,7 +762,7 @@ export function leafMaterial(uniforms) {
         // follows the opening of the whole spray, with much less angular
         // contrast between immediately neighbouring sunlit leaves.
         float bounce=mix(skyWindow*opening,.79*sprayLight+.21*skyWindow*opening,uBush*.65);
-        ambient+=vec3(1.39,1.23,.89)*bounce*uBeam.rgb*(1.-.46*wet*max(0.,uRay.z)*(1.-aperture));
+        ambient+=vec3(.84,.76,.52)*bounce*uBeam.rgb*(1.-.46*wet*max(0.,uRay.z)*(1.-aperture));
         // A storm hides the small solar disc. The bright face of a
         // spray is now determined by the *opening* towards overcast sky
         // and a soft transmission lobe through the leaf's underside.
@@ -755,14 +778,20 @@ export function leafMaterial(uniforms) {
           ambient*=1.-covered*.34;
           vec3 openAir=mix(vec3(.87,1.01,.68),vec3(.73,.85,.92),side);
           openAir*=mix(vec3(.617,.698,.857),vec3(.68),uBush);
-          ambient+=covered*canopy*openAir*(.79+.31*y);
+          ambient+=covered*canopy*openAir*(.44+.29*y);
           exposureToSky=(.082+.48*sky+.64*cluster)*cloudWindow(reflectedRay);
         }
+        ${cinema?`
+        // Extra light paths are lost deep inside dense forks. Retain
+        // direct transmission and reflected light from an open rain sky.
+        float closed=(1.-smoothstep(.21,.83,sky+.09*sideLight))*(1.-covered);
+        ambient*=1.-.68*closed;
+        `:''}
         float key=max(nl,0.);
         float trans=max(-nl,0.)*(.71+.22*span)*(1.-.61*rib-.22*vein);
         trans*=mix(.67,.34,uBush)+mix(.33,.52,uBush)*aperture;
-        vec3 radiance=vec3(3.64,3.22,2.14)*key +
-          vec3(4.27,3.71,1.44)*trans*(1.-.23*uBush);
+        vec3 radiance=vec3(3.09,2.92,2.03)*key +
+          vec3(3.46,3.18,1.31)*trans*(1.-.23*uBush);
         vec3 sunlightOnLeaf=direct*(.78+.58*sideLight)*uBeam.rgb;
         sunlightOnLeaf*=1.-.24*wet*smoothstep(.15,.89,dot(uRay,V));
         radiance*=1.-uBush*(.28-.115*aperture);
@@ -776,22 +805,40 @@ export function leafMaterial(uniforms) {
         // On sunward sprays pale leaf hairs give the lit reverse
         // a satin band. It follows the entire blade, without a hot pin.
         float hair=smoothstep(.49,.94,abs(nl))*smoothstep(.33,.87,opening);
-        float silver=hair*skyWindow*(.238-.156*uBush)*(.36+.64*age)*aperture;
+        float silver=hair*skyWindow*(.145-.063*uBush)*(.36+.64*age)*aperture;
         rgb+=vec3(1.,.971,.781)*silver*uBeam.rgb*(1.-.26*rib);
         float scatter=trans*(.217+.102*edge)*(1.-.46*rib)*(1.-.4*uBush);
-        rgb+=vec3(1.,.95,.83)*sunlightOnLeaf*reflectance*(back?.45:1.);
+        // Waxy film on olive leaves. The moving highlight travels across
+        // the folded lamina, with variance added for subpixel normals.
+        float film=max(.028,.016+.047*roll+.108*width);
+        float sharp=1.+(film-1.)*glint*glint;
+        float shine=(1.-uBush)*sat(.27+nl)*(.14+.81*age)*film/(sharp*sharp);
+        rgb+=vec3(1.,.965,.891)*sunlightOnLeaf*(reflectance+.50*shine)*(back?.39:1.);
         rgb+=vec3(.84,.75,.31)*sunlightOnLeaf*scatter;
         float grazing=1.-sat(dot(n,V));
         rgb+=vec3(.047,.089,.124)*sky*(.12+grazing*grazing*.85)*sat(.32+n.y)*uSkylight.rgb;
+        float skyStrip=smoothstep(.15,.76,reflectedRay.y+.36*reflectedRay.x);
+        rgb+=vec3(.072,.092,.113)*sky*(.111+.87*aperture)*skyStrip*
+          (.29+grazing*grazing)*(1.-uBush)*uSkylight.rgb;
+        ${cinema?`
+        // Vein density breaks the transmitted stripe. A waxy upper
+        // surface mirrors the cool sky instead of the green pigment.
+        float thinPatch=(.24+.76*span)*sat(1.-.57*rib-.51*vein);
+        float warmEdge=trans*thinPatch*(.13+.71*edge);
+        rgb+=sunlightOnLeaf*warmEdge*vec3(.42,.303,.072);
+        rgb+=vec3(.029,.047,.082)*sky*aperture*(.21+.79*grazing)*uSkylight.rgb;
+        rgb+=vec3(.068,.042,.021)*sky*direct*(1.-cloud)*max(0.,n.y)*aperture;
+        rgb*=mix(vec3(.933,1.,1.049),vec3(1.063,1.,.911),sat(sky-.16+trans));
+        `:''}
         float diffuseSky=cloud*(.23+.77*uBush);
         if(uWater.x>.0001) {
           float highSky=smoothstep(-.09,.62,reflectedRay.y);
-          float glaze=wet*(.24+.87*sky)*(.052+.195*grazing*grazing);
+          float glaze=wet*(.045+.88*sky)*(.024+.153*grazing*grazing);
           rgb+=uReflection*glaze*highSky*(1.-diffuseSky*vec3(.31,.178,.43));
           float wetFacing=smoothstep(.014,.59,reflectedRay.y+.17*reflectedRay.x);
           float glancing=grazing*grazing*(.17+.83*grazing);
           rgb+=uReflection*wet*covered*exposureToSky*wetFacing*
-              (.073+.286*glancing)*(.86+.27*roll)*mix(1.,.72,uBush);
+              (.033+.175*glancing)*(.86+.27*roll)*mix(1.,.72,uBush);
           if(uDetail>.0) {
             // Small beads cling to a blade before running to its free tip.
             float progress=fract(uClock*(.242+.25*roll)+7.1*age+1.73*roll);
@@ -814,10 +861,16 @@ export function leafMaterial(uniforms) {
           // blocker. Neighbouring leaves share colour and brightness at
           // distance, but separate cleanly when inspected through the lens.
           float reach=smoothstep(.052,.64,vOpening.w);
-          vec3 broad=base*((.032+.41*reach)*uSkylight.rgb
+          vec3 broad=base*((.022+.26*reach)*uSkylight.rgb
              + vec3(1.2,1.04,.63)*reach*(.13+.78*sideLight)*uBeam.rgb);
           rgb=mix(rgb,broad*(1.-.17*wet),.32-.11*uDetail);
         }
+        ${cinema?`
+        rgb*=1.-.36*closed*(1.-smoothstep(.012,.33,direct));
+        float damp=sat(wet*cloud);
+        rgb*=mix(vec3(1.),vec3(.661,.792,.913),damp);
+        rgb+=damp*sky*vec3(.013,.017,.028)*sat(.43+n.y)*exposureToSky;
+        `:''}
         // Preserve vein and colour contrast through overexposure.
         float energy=dot(rgb,vec3(.23,.69,.08));
         rgb/=1.+(.54+.56*uBush)*max(0.,energy-(.51-.255*uBush));
